@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
 
     int processed = 0;
     // LOOP OVER RECORDS
-    while (bcf_sr_next_line(sr) && processed < 100) {
+    while (bcf_sr_next_line(sr)) {
         if (bcf_sr_has_line(sr, 0)) {
             processed++;
             bcf1_t *rec0 = bcf_sr_get_line(sr, 0);
@@ -231,7 +231,7 @@ int main(int argc, char** argv) {
                         return 1;
                     }
                 } else {
-                  std::print(stderr, "DEBUG: FAIL: Position {} fails filters. map_qual_ok={}, orientation_ok={}, strand_bias_ok={}\n", rec0->pos + 1, map_qual_ok, orientation_ok, strand_bias_ok);
+                    std::print(stderr, "DEBUG: FAIL: Position {} fails filters. map_qual_ok={}, orientation_ok={}, strand_bias_ok={}\n", rec0->pos + 1, map_qual_ok, orientation_ok, strand_bias_ok);
                 }
             }
         }
