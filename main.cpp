@@ -6,20 +6,7 @@
 #include <string>
 #include <vector>
 
-bool exact_match(bcf1_t *rec1, bcf1_t *rec2) {
-    if (rec1->rid != rec2->rid || rec1->pos != rec2->pos) {
-        return false;
-    }
-    if (rec1->n_allele != rec2->n_allele) {
-        return false;
-    }
-    for (int i = 0; i < rec1->n_allele; ++i) {
-        if (strcmp(rec1->d.allele[i], rec2->d.allele[i]) != 0) {
-            return false;
-        }
-    }
-    return true;
-}
+#include "CLI11.hpp"
 
 struct FilterPositions {
     int mapqual_idx;
@@ -74,88 +61,165 @@ std::vector<HeaderInfo> process_headers(bcf_srs_t *sr, const std::vector<std::st
     return header_infos;
 }
 
-int32_t get_alt_allele_depth(bcf_hdr_t *header, bcf1_t *reci, const HeaderInfo &header_info) {
+class HtsBuffer {
+private:
+    int32_t *data = nullptr;
+    int capacity = 0;
+
+public:
+    HtsBuffer() = default;
+    HtsBuffer(const HtsBuffer &) = delete; // Disable copy constructor
+    HtsBuffer &operator=(const HtsBuffer &) = delete; // Disable copy assignment
+    HtsBuffer(HtsBuffer &&other) noexcept : data(other.data), capacity(other.capacity) {
+        other.data = nullptr;
+        other.capacity = 0;
+    }
+    ~HtsBuffer() {
+        if (data) {
+            free(data);
+        }
+    }
+    int32_t** get_data_ptr() { return &data; }
+    int* get_capacity_ptr() { return &capacity; }
+
+    int32_t &operator[](int index) { return data[index]; }
+    const int32_t &operator[](int index) const { return data[index]; }
+};
+  
+
+int32_t get_alt_allele_depth(bcf_hdr_t *header, bcf1_t *reci, const HeaderInfo &header_info, HtsBuffer &ad_buffer) {
   
     // Extract the Allele Depth (AD) values - populates an array of int values for each allele in each sample
-    int32_t *ad_values = NULL;
-    int n_ad_values = 0;
-    int ret = bcf_get_format_int32(header, reci, "AD", &ad_values, &n_ad_values);
-    
-    // Sanity check of the data extraction
-    int nsamples = header_info.number_of_samples;
-    if (n_ad_values != nsamples * reci->n_allele) { // Expected number of AD values is // n_samples * n_allele
-        std::cerr << "WARN: Number of AD values (" << n_ad_values << ") does not match expected (" << nsamples * reci->n_allele << ") for file: " << std::endl;
-    }
-    int expected_index = header_info.number_of_samples * 1 + 1;
-    if (expected_index != n_ad_values - 1) {
-        std::cerr << "WARN: Expected index (" << expected_index << ") is out of bounds for AD values array of size " << n_ad_values << " for file: " << std::endl;
-    }
-                    
+    int ret = bcf_get_format_int32(header, reci, "AD", ad_buffer.get_data_ptr(), ad_buffer.get_capacity_ptr());
+
     if (ret < 0) {
         std::cerr << "WARN: Failed to get FORMAT/AD for file: " << std::endl;
         return bcf_int32_missing; // Return missing value if AD extraction fails
     }
-    return ad_values[n_ad_values - 1];
+    
+    // Sanity check of the data extraction
+    int nsamples = header_info.number_of_samples;
+    if (ret != nsamples * reci->n_allele) { // Expected number of AD values is // n_samples * n_allele
+        std::cerr << "WARN: Number of AD values (" << ret << ") does not match expected (" << nsamples * reci->n_allele << ") for file: " << std::endl;
+    }
+    int expected_index = header_info.number_of_samples * 1 + 1;
+    if (expected_index != ret - 1) {
+        std::cerr << "WARN: Expected index (" << expected_index << ") is out of bounds for AD values array of size " << ret << " for file: " << std::endl;
+    }
+                    
+    return ad_buffer[ret - 1];
+}
+
+struct Config {
+    std::string whitelist_vcf;
+    std::vector<std::string> sample_vcfs;
+    std::string pass_output_vcf = "-"; // Default to stdout
+    std::string fail_output_vcf = "";
+    std::string format = "z"; // Default output to vcf.gz
+};
+
+Config parse_args(int argc, char **argv) {
+    CLI::App app{"VCF Flag based filtering"};
+    Config config;
+
+    app.add_option("-w,--whitelist", config.whitelist_vcf, "Whitelist VCF file")
+        ->required()
+        ->check(CLI::ExistingFile);
+
+    app.add_option("inputs", config.sample_vcfs, "Input VCF files")
+        ->required()
+        ->check(CLI::ExistingFile)
+        ->expected(1, -1); // At least one input file
+
+    app.add_option("-o,--output-pass", config.pass_output_vcf,
+                   "Output VCF file for passing variants (default: stdout)");
+
+    app.add_option("-f,--output-fail", config.fail_output_vcf,
+                   "Output VCF file for failing variants (optional)");
+
+    app.add_option("-O,--output-type", config.format, "htslib output format (u|b|v|z, default: z)")
+        ->check(CLI::IsMember({"u", "b", "v", "z"}));
+
+    try {
+        app.parse(argc, argv);
+    } catch (const CLI::ParseError &e) {
+        std::exit(app.exit(e));
+    }
+    
+    return config;   
 }
 
 int main(int argc, char** argv) {
-    if (argc < 2) {
-        std::cerr << "Usage: " << argv[0] << " <vcf_file> [input2 ...]" << std::endl;
+    Config config;
+    try {
+        config = parse_args(argc, argv);
+    } catch (const std::exception &e) {
+        std::cerr << "Error parsing command line arguments: " << e.what() << std::endl;
         return 1;
     }
 
-    int nfiles = argc - 1;
-
     std::vector<std::string> filenames;
+    filenames.push_back(config.whitelist_vcf);
+    filenames.insert(filenames.end(), config.sample_vcfs.begin(), config.sample_vcfs.end());
+    auto nfiles = filenames.size();
 
-    for (int i = 1; i <= nfiles; ++i) {
-        filenames.push_back(argv[i]);
-    }
-
-    bcf_srs_t *sr = bcf_sr_init();
-    bcf_sr_set_opt(sr, BCF_SR_REQUIRE_IDX);
-    bcf_sr_set_opt(sr, BCF_SR_PAIR_LOGIC, BCF_SR_PAIR_EXACT);
+    std::unique_ptr<bcf_srs_t, decltype(&bcf_sr_destroy)> sr(bcf_sr_init(), bcf_sr_destroy);
+    bcf_sr_set_opt(sr.get(), BCF_SR_REQUIRE_IDX);
+    bcf_sr_set_opt(sr.get(), BCF_SR_PAIR_LOGIC, BCF_SR_PAIR_EXACT);
 
     for (const auto& filename : filenames) {
-        if (!bcf_sr_add_reader(sr, filename.c_str())) {
+        if (!bcf_sr_add_reader(sr.get(), filename.c_str())) {
             std::cerr << "Failed to open VCF file: " << filename << std::endl;
-            bcf_sr_destroy(sr);
             return 1;
         }
     }
 
-    // Set up an output VCF to write to (stdout)
-    htsFile *out_vcf = hts_open("-", "w");
+    // Set up an output VCF to write to either a file or stdout, depending on the config
+    std::unique_ptr<htsFile, decltype(&hts_close)> out_vcf(hts_open("-", "w"), hts_close);
+    if (config.pass_output_vcf != "-") {
+        out_vcf.reset(hts_open(config.pass_output_vcf.c_str(),
+                               ("w" + config.format).c_str()));
+    }
     if (!out_vcf) {
         std::cerr << "Failed to open output VCF file." << std::endl;
-        bcf_sr_destroy(sr);
         return 1;
     }
-    bcf_hdr_t *out_hdr = bcf_sr_get_header(sr, 0);
+    bcf_hdr_t *out_hdr = bcf_sr_get_header(sr.get(), 0); // Pointer is owned by bcf_srs_t
     if (!out_hdr) {
         std::cerr << "Failed to get header from the first VCF file." << std::endl;
-        bcf_sr_destroy(sr);
-        hts_close(out_vcf);
         return 1;
     }
 
-    if (bcf_hdr_write(out_vcf, out_hdr) < 0) {
+    if (bcf_hdr_write(out_vcf.get(), out_hdr) < 0) {
         std::cerr << "Error: Failed to write VCF header.\n";
-        hts_close(out_vcf);
         return 1;
+    }
+
+    // Set up an output VCF for failing variants if specified, with the file format specified in the config
+    std::unique_ptr<htsFile, decltype(&hts_close)> fail_vcf(nullptr, hts_close);
+    bool write_fail_vcf = !config.fail_output_vcf.empty();
+    if (write_fail_vcf) {
+        fail_vcf.reset(hts_open(config.fail_output_vcf.c_str(),
+                                ("w" + config.format).c_str()));
+        if (bcf_hdr_write(fail_vcf.get(), out_hdr) < 0) {
+            std::cerr << "Error: Failed to write failing VCF header.\n";
+            return 1;
+        }
     }
 
     // PER FILE HEADER LOOP
     // Get the number of samples in each file
     // Get the FILTER positions of our favourite filters
-    auto header_infos = process_headers(sr, filenames);
+    auto header_infos = process_headers(sr.get(), filenames);
 
     int processed = 0;
+    HtsBuffer ad_buffer; // Buffer to hold AD values
+    
     // LOOP OVER RECORDS
-    while (bcf_sr_next_line(sr)) {
-        if (bcf_sr_has_line(sr, 0)) {
+    while (bcf_sr_next_line(sr.get())) {
+        if (bcf_sr_has_line(sr.get(), 0)) {
             processed++;
-            bcf1_t *rec0 = bcf_sr_get_line(sr, 0);
+            bcf1_t *rec0 = bcf_sr_get_line(sr.get(), 0); // Allocation is owned by bcf_srs_t, so no need to free it manually
             // Assuming the input files are biallelic, so emit a warning when the are more than just a single REF and ALT allele
             if (rec0->n_allele > 2) {
                 std::println(stderr, "FATAL ERROR: record in file {} has more than 2 alleles.", filenames[0]);
@@ -168,22 +232,11 @@ int main(int argc, char** argv) {
             int orientation_count = 0;
             int strand_bias_count = 0;
             for (int i = 1; i < nfiles; ++i) {
-                if (bcf_sr_has_line(sr, i)) {
-                    bcf1_t *reci = bcf_sr_get_line(sr, i);
-
-                    // Sanity checks
-                    if (reci->n_allele > 2) { // probably unnecessary, implicitly this record is an exact match to rec0
-                        std::println(stderr, "FATAL ERROR: record in file {} has more than 2 alleles.", filenames[i]);
-                        std::println(stderr, "{}\t{}\t{}\t{}\t{}\n", rec0->rid, rec0->pos + 1, rec0->d.allele[0], rec0->d.allele[1], rec0->d.allele[2]);
-                        return 1;
-                    }
-                    if (!exact_match(rec0, reci)) { // probably unnecessary, htslib provides this guarantee
-                        std::println(stderr, "FATAL ERROR: record in file {} does not match the first file.", filenames[i]);
-                        return 1;
-                    }
+                if (bcf_sr_has_line(sr.get(), i)) {
+                    bcf1_t *reci = bcf_sr_get_line(sr.get(), i); // Pointer owned by bcf_srs_t
 
                     // Extract the Allele Depth (AD) values - populates an array of int values for each allele in each sample
-                    int32_t last_alt_ad = get_alt_allele_depth(sr->readers[i].header, reci, header_infos[i]);
+                    int32_t last_alt_ad = get_alt_allele_depth(sr->readers[i].header, reci, header_infos[i], ad_buffer);
                     if (last_alt_ad == bcf_int32_missing) {
                         std::cerr << "WARN: Last AD value is missing for file: " << filenames[i] << std::endl;
                     }
@@ -216,7 +269,7 @@ int main(int argc, char** argv) {
                 }
             }
             if (considered > 0) {
-              float threshold = static_cast<float>(considered) / 2.0;
+                float threshold = static_cast<float>(considered) / 2.0;
                 std::print(stderr, "DEBUG: Position {} considered in {} files. map_qual_count={}, orientation_count={}, strand_bias_count={}, threshold={}\n", rec0->pos + 1, considered, map_qual_count, orientation_count, strand_bias_count, threshold);
                 bool map_qual_ok = map_qual_count < threshold;
                 bool orientation_ok = orientation_count < threshold;
@@ -224,19 +277,21 @@ int main(int argc, char** argv) {
                 if (map_qual_ok && orientation_ok && strand_bias_ok) {
                     std::print(stderr, "DEBUG: PASS: Position {} passes all filters.\n", rec0->pos + 1); 
                     // Write rec0 to output
-                    if (bcf_write(out_vcf, out_hdr, rec0) < 0) {
+                    if (bcf_write(out_vcf.get(), out_hdr, rec0) < 0) {
                         std::cerr << "Error: Failed to write VCF record.\n";
-                        hts_close(out_vcf);
-                        bcf_sr_destroy(sr);
                         return 1;
                     }
                 } else {
+                    if (write_fail_vcf) {
+                        if (bcf_write(fail_vcf.get(), out_hdr, rec0) < 0) {
+                            std::cerr << "Error: Failed to write failing VCF record.\n";
+                            return 1;
+                        }
+                    }
                     std::print(stderr, "DEBUG: FAIL: Position {} fails filters. map_qual_ok={}, orientation_ok={}, strand_bias_ok={}\n", rec0->pos + 1, map_qual_ok, orientation_ok, strand_bias_ok);
                 }
             }
         }
     }
-    hts_close(out_vcf);
-    bcf_sr_destroy(sr);
     return 0;
 }
