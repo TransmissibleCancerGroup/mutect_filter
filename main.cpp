@@ -2,7 +2,6 @@
 #include <htslib/vcf.h>
 #include <htslib/hts.h>
 #include <iostream>
-#include <print>
 #include <string>
 #include <vector>
 
@@ -65,22 +64,47 @@ class HtsBuffer {
 private:
     int32_t *data = nullptr;
     int capacity = 0;
+    int size = 0;
 
 public:
     HtsBuffer() = default;
     HtsBuffer(const HtsBuffer &) = delete; // Disable copy constructor
     HtsBuffer &operator=(const HtsBuffer &) = delete; // Disable copy assignment
+
     HtsBuffer(HtsBuffer &&other) noexcept : data(other.data), capacity(other.capacity) {
         other.data = nullptr;
         other.capacity = 0;
     }
-    ~HtsBuffer() {
-        if (data) {
-            free(data);
+
+    HtsBuffer &operator=(HtsBuffer &&other) noexcept {
+        if (this != &other) {
+            if (data) {
+                free(data);
+            }
+            data = other.data;
+            capacity = other.capacity;
+            other.data = nullptr;
+            other.capacity = 0;
         }
+        return *this;
     }
-    int32_t** get_data_ptr() { return &data; }
-    int* get_capacity_ptr() { return &capacity; }
+    
+    ~HtsBuffer() {
+        free(data);
+    }
+
+    int fetch(bcf_hdr_t *header, bcf1_t *rec) {
+        int ret = bcf_get_format_int32(header, rec, "AD", &data, &capacity);
+        if (ret < 0) {
+            std::cerr << "WARN: Failed to get FORMAT/AD for record at position " << rec->pos + 1 << std::endl;
+            return -1; // Return -1 on failure
+        }
+        size = ret; // Store the number of AD values fetched
+        return size; // Return the number of AD values fetched
+    }
+    
+    int get_size() const { return size; }
+    int get_capacity() const { return capacity; }
 
     int32_t &operator[](int index) { return data[index]; }
     const int32_t &operator[](int index) const { return data[index]; }
@@ -90,7 +114,7 @@ public:
 int32_t get_alt_allele_depth(bcf_hdr_t *header, bcf1_t *reci, const HeaderInfo &header_info, HtsBuffer &ad_buffer) {
   
     // Extract the Allele Depth (AD) values - populates an array of int values for each allele in each sample
-    int ret = bcf_get_format_int32(header, reci, "AD", ad_buffer.get_data_ptr(), ad_buffer.get_capacity_ptr());
+    int ret = ad_buffer.fetch(header, reci);
 
     if (ret < 0) {
         std::cerr << "WARN: Failed to get FORMAT/AD for file: " << std::endl;
@@ -211,6 +235,7 @@ int main(int argc, char** argv) {
     // Get the number of samples in each file
     // Get the FILTER positions of our favourite filters
     auto header_infos = process_headers(sr.get(), filenames);
+    bcf_hdr_t *hdr = bcf_sr_get_header(sr.get(), 0);
 
     int processed = 0;
     HtsBuffer ad_buffer; // Buffer to hold AD values
@@ -222,8 +247,10 @@ int main(int argc, char** argv) {
             bcf1_t *rec0 = bcf_sr_get_line(sr.get(), 0); // Allocation is owned by bcf_srs_t, so no need to free it manually
             // Assuming the input files are biallelic, so emit a warning when the are more than just a single REF and ALT allele
             if (rec0->n_allele > 2) {
-                std::println(stderr, "FATAL ERROR: record in file {} has more than 2 alleles.", filenames[0]);
-                std::println(stderr, "{}\t{}\t{}\t{}\t{}\n", rec0->rid, rec0->pos + 1, rec0->d.allele[0], rec0->d.allele[1], rec0->d.allele[2]);
+                std::cerr << "FATAL ERROR: record in file " << filenames[0] << " has more than 2 alleles." << std::endl;
+                auto hdr = bcf_sr_get_header(sr.get(), 0);
+                auto chrom = bcf_hdr_id2name(hdr, rec0->rid);
+                std::cerr << chrom << ":" << rec0->pos + 1 << " has " << rec0->n_allele << " alleles." << std::endl;
                 return 1;
             }
 
@@ -241,7 +268,12 @@ int main(int argc, char** argv) {
                         std::cerr << "WARN: Last AD value is missing for file: " << filenames[i] << std::endl;
                     }
                     if (last_alt_ad > 0) {
-                        std::print(stderr, "DEBUG: Last AD value for file {} at position {} is {}.\n", filenames[i], reci->pos + 1, last_alt_ad);
+                        #ifdef DEBUG_BUILD
+                        std::cerr << "DEBUG: Last AD value for file "
+                                  << filenames[i] << " at position "
+                                  << reci->pos + 1 << " is " << last_alt_ad
+                                  << ".\n";
+                        #endif
                         // Can extract flags for this row
                         considered++;
                         bcf_unpack(reci, BCF_UN_FLT);
@@ -253,29 +285,48 @@ int main(int argc, char** argv) {
                         for (int j = 0; j < reci->d.n_flt; ++j) {
                             int filter_id = reci->d.flt[j];
                             if (filter_id == target_mq) {
-                                std::print(stderr, "DEBUG: Found map_qual filter in file {} at position {}.\n", filenames[i], reci->pos + 1);
+                                #ifdef DEBUG_BUILD
+                                std::cerr
+                                    << "DEBUG: Found map_qual filter in file "
+                                    << filenames[i] << " at position "
+                                    << reci->pos + 1 << ".\n";
+                                #endif
                                 map_qual_count++;
                             } else if (filter_id == target_or) {
-                                std::print(stderr, "DEBUG: Found orientation filter in file {} at position {}.\n", filenames[i], reci->pos + 1);
+                                #ifdef DEBUG_BUILD
+                                std::cerr << "DEBUG: Found orientation filter in file " << filenames[i] << " at position " << reci->pos + 1 << ".\n";
+                                #endif
                                 orientation_count++;
                             } else if (filter_id == target_sb) {
-                                std::print(stderr, "DEBUG: Found strand_bias filter in file {} at position {}.\n", filenames[i], reci->pos + 1);
+                                #ifdef DEBUG_BUILD
+                                std::cerr << "DEBUG: Found strand_bias filter in file " << filenames[i] << " at position " << reci->pos + 1 << ".\n";
+                                #endif
                                 strand_bias_count++;
                             }
                         }
-                    } else {
-                        std::print(stderr, "DEBUG: Last AD value for file {} at position {} is {}, not considered.\n", filenames[i], reci->pos + 1, last_alt_ad);
                     }
+                    #ifdef DEBUG_BUILD
+                    else {
+                        std::cerr << "DEBUG: Last AD value for file " << filenames[i] << " at position " << reci->pos + 1 << " is " << last_alt_ad << ", not considered.\n";
+                    }
+                    #endif
                 }
             }
             if (considered > 0) {
                 float threshold = static_cast<float>(considered) / 2.0;
-                std::print(stderr, "DEBUG: Position {} considered in {} files. map_qual_count={}, orientation_count={}, strand_bias_count={}, threshold={}\n", rec0->pos + 1, considered, map_qual_count, orientation_count, strand_bias_count, threshold);
+                #ifdef DEBUG_BUILD
+                std::cerr << "DEBUG: Position " << rec0->pos + 1 << " considered in " << considered << " files. map_qual_count=" << map_qual_count
+                          << ", orientation_count=" << orientation_count
+                          << ", strand_bias_count=" << strand_bias_count
+                          << ", threshold=" << threshold << std::endl;
+                #endif
                 bool map_qual_ok = map_qual_count < threshold;
                 bool orientation_ok = orientation_count < threshold;
                 bool strand_bias_ok = strand_bias_count < threshold;
                 if (map_qual_ok && orientation_ok && strand_bias_ok) {
-                    std::print(stderr, "DEBUG: PASS: Position {} passes all filters.\n", rec0->pos + 1); 
+                    #ifdef DEBUG_BUILD
+                    std::cerr << "DEBUG: Position " << rec0->pos + 1 << " passes all filters.\n";
+                    #endif
                     // Write rec0 to output
                     if (bcf_write(out_vcf.get(), out_hdr, rec0) < 0) {
                         std::cerr << "Error: Failed to write VCF record.\n";
@@ -288,7 +339,11 @@ int main(int argc, char** argv) {
                             return 1;
                         }
                     }
-                    std::print(stderr, "DEBUG: FAIL: Position {} fails filters. map_qual_ok={}, orientation_ok={}, strand_bias_ok={}\n", rec0->pos + 1, map_qual_ok, orientation_ok, strand_bias_ok);
+                    #ifdef DEBUG_BUILD
+                    std::cerr << "DEBUG: FAIL: Position " << rec0->pos + 1 << " fails filters. map_qual_ok=" << map_qual_ok
+                              << ", orientation_ok=" << orientation_ok
+                              << ", strand_bias_ok=" << strand_bias_ok << std::endl;
+                    #endif
                 }
             }
         }
