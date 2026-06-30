@@ -124,11 +124,20 @@ int32_t get_alt_allele_depth(bcf_hdr_t *header, bcf1_t *reci, const HeaderInfo &
     // Sanity check of the data extraction
     int nsamples = header_info.number_of_samples;
     if (ret != nsamples * reci->n_allele) { // Expected number of AD values is // n_samples * n_allele
-        std::cerr << "WARN: Number of AD values (" << ret << ") does not match expected (" << nsamples * reci->n_allele << ") for file: " << std::endl;
+        std::cerr << "WARN: Number of AD values (" << ret << ") does not match expected (" << nsamples * reci->n_allele << ")" << std::endl;
     }
-    int expected_index = header_info.number_of_samples * 1 + 1;
-    if (expected_index != ret - 1) {
-        std::cerr << "WARN: Expected index (" << expected_index << ") is out of bounds for AD values array of size " << ret << " for file: " << std::endl;
+
+    // Indexing into the AD array to get the last sample's ALT allele depth
+    int target_allele = 1; // Want the ALT allele of a biallelic site
+    int target_sample = nsamples - 1; // Want the last sample
+    int index = target_sample * reci->n_allele + target_allele;
+
+    if (index < 0 || index > ret - 1) {
+        std::cerr << "WARN: Expected index (" << index << ") is out of bounds for AD values array of size " << ret << std::endl;
+    }
+
+    if (index != ret - 1) {
+        std::cerr << "WARN: Expected index (" << index << ") does not match the last index (" << ret - 1 << ") for AD values array of size " << ret << std::endl;
     }
                     
     return ad_buffer[ret - 1];
