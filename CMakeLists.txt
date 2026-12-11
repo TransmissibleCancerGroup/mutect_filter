@@ -65,5 +65,16 @@ target_link_libraries(mutect_filter PRIVATE htslib::htslib)
 target_compile_definitions(mutect_filter PRIVATE $<$<CONFIG:Debug,RelWithDebInfo>:DEBUG_BUILD>)
 
 if(STATIC_BUILD)
+  set(MI_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+  set(MI_BUILD_STATIC OFF CACHE BOOL "" FORCE)
+  set(MI_BUILD_OBJECT ON CACHE BOOL "" FORCE)
+  set(MI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(MI_OVERRIDE ON CACHE BOOL "" FORCE)
+  set(MI_LIBC_MUSL ON CACHE BOOL "" FORCE)
+  set(MI_NO_OPT_ARCH ON CACHE BOOL "" FORCE)
+  add_subdirectory(mimalloc EXCLUDE_FROM_ALL)
+
+  target_sources(mutect_filter PRIVATE $<TARGET_OBJECTS:mimalloc-obj>)
   target_link_options(mutect_filter PRIVATE -static)
+  
 endif()
