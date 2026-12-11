@@ -28,6 +28,8 @@ set(HTSLIB_INSTALL_DIR "${CMAKE_CURRENT_BINARY_DIR}/htslib")
 set(HTSLIB_INCLUDE_DIR "${HTSLIB_INSTALL_DIR}/include")
 set(HTSLIB_STATIC_LIB  "${HTSLIB_INSTALL_DIR}/lib/libhts.a")
 
+get_filename_component(LIBDEFLATE_LIB_DIR "${LIBDEFLATE_LIBRARY}" DIRECTORY)
+
 ExternalProject_Add(
   htslib
   SOURCE_DIR ${HTSLIB_SOURCE_DIR}
@@ -36,7 +38,6 @@ ExternalProject_Add(
   CONFIGURE_COMMAND cd ${HTSLIB_SOURCE_DIR} && autoreconf -i
   COMMAND ${HTSLIB_SOURCE_DIR}/configure
           --prefix=${HTSLIB_INSTALL_DIR}
-          --disable-shared
           --disable-s3
           --disable-gcs
           --disable-libcurl
@@ -44,6 +45,7 @@ ExternalProject_Add(
           --with-libdeflate
           CC=${CMAKE_C_COMPILER}
           "CPPFLAGS=-I${LIBDEFLATE_INCLUDE_DIR}"
+          "LDFLAGS=-L${LIBDEFLATE_LIB_DIR}"
   BUILD_COMMAND $(MAKE)
   INSTALL_COMMAND $(MAKE) install
   BUILD_BYPRODUCTS ${HTSLIB_STATIC_LIB}
