@@ -1,45 +1,30 @@
 ARG TARGET_IMAGE_PLATFORM=linux/amd64
 
-FROM --platform=${TARGET_IMAGE_PLATFORM} ubuntu:22.04 AS build
+FROM --platform=${TARGET_IMAGE_PLATFORM} alpine:3.21 AS build
 
-ENV DEBIAN_FRONTEND=noninteractive
-
-RUN apt-get update && apt-get install -y \
-    software-properties-common \
-    && add-apt-repository ppa:ubuntu-toolchain-r/test \
-    && apt-get update \
-    && apt-get install -y \
-        build-essential \
-        cmake \
-        git \
-        autoconf \
-        automake \
-        libtool \
-        pkg-config \
-        zlib1g-dev \
-        libbz2-dev \
-        liblzma-dev \
-        libdeflate-dev \
- && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache \
+        build-base cmake git autoconf automake libtool pkgconf file \
+        zlib-dev zlib-static \
+        bzip2-dev bzip2-static \
+        xz-dev xz-static \
+        libdeflate-dev libdeflate-static
 
 WORKDIR /src
 COPY . .
 
-# Build
-RUN cmake -S . -B mfbuild -DCMAKE_BUILD_TYPE=Release && cmake --build mfbuild
-RUN cmake -S . -B mfdebug -DCMAKE_BUILD_TYPE=RelWithDebInfo && cmake --build mfdebug
+RUN cmake -S . -B mfbuild -DCMAKE_BUILD_TYPE=Release        -DSTATIC_BUILD=ON && cmake --build mfbuild -j
+RUN cmake -S . -B mfdebug -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSTATIC_BUILD=ON && cmake --build mfdebug -j
 
-RUN strip mfbuild/mutect_filter || true
-RUN strip mfdebug/mutect_filter || true
+# Strip only the release build; stripping RelWithDebInfo throws away the debug info
+RUN strip mfbuild/mutect_filter
+
+# Fail the build if anything ended up dynamically linked
+RUN file mfbuild/mutect_filter mfdebug/mutect_filter \
+ && file mfbuild/mutect_filter | grep -q 'static' \
+ && file mfdebug/mutect_filter | grep -q 'static'
 
 
-# ---- export stage (clean artifact) ----
-FROM --platform=${TARGET_IMAGE_PLATFORM} ubuntu:22.04 AS export
-
-WORKDIR /out
-COPY --from=build /src/mfbuild/mutect_filter /out/mutect_filter
-COPY --from=build /src/mfdebug/mutect_filter /out/mutect_filter_debug
-
-RUN chmod +x /out/mutect_filter /out/mutect_filter_debug
-
-ENTRYPOINT ["/bin/bash"]
+# ---- export stage: only the binaries ----
+FROM scratch AS export
+COPY --from=build /src/mfbuild/mutect_filter /mutect_filter
+COPY --from=build /src/mfdebug/mutect_filter /mutect_filter_debug
