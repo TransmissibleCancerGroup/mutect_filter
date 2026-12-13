@@ -230,7 +230,7 @@ struct Config {
     bool filter_on_strand_bias = true;
     std::string pass_output_vcf = "-"; // Default to stdout
     std::string fail_output_vcf = "";
-    std::string format = "z"; // Default output to vcf.gz
+    std::string format = "v"; // Default output to vcf.gz
 };
 
 Config parse_args(int argc, char **argv) {
@@ -266,7 +266,7 @@ Config parse_args(int argc, char **argv) {
                    "Output VCF file for failing variants (optional)");
 
     app.add_option("-O,--output-type", config.format,
-                   "htslib output format (u|b|v|z, default: z)")
+                   "htslib output format (u|b|v|z, default: v)")
         ->check(CLI::IsMember({"u", "b", "v", "z"}));
 
     app.add_flag(
@@ -289,6 +289,21 @@ Config parse_args(int argc, char **argv) {
     }
 
     return config;
+}
+
+std::string hts_write_mode(const std::string &format) {
+    switch (format[0]) {
+    case 'u':
+        return "wbu"; // uncompressed VCF
+    case 'b':
+        return "wb"; // compressed BCF
+    case 'v':
+        return "w"; // uncompressed VCF
+    case 'z':
+        return "wz"; // compressed VCF
+    default:
+        throw std::invalid_argument("Invalid output format: " + format);
+    }
 }
 
 struct ReaderLayout {
@@ -372,7 +387,7 @@ int main(int argc, char **argv) {
   
     // Set up an output VCF to write to either a file or stdout, depending on
     // the config
-    const std::string output_mode = "w" + config.format; // e.g., "wz" for compressed VCF
+    const std::string output_mode = "w" + hts_write_mode(config.format); // e.g., "wz" for compressed VCF
     std::unique_ptr<htsFile, decltype(&hts_close)> out_vcf(hts_open(config.pass_output_vcf.c_str(), output_mode.c_str()), hts_close);
 
     if (!out_vcf) {
