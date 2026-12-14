@@ -344,6 +344,37 @@ struct SiteResult {
     bool pass() const { return fail_reasons == 0; }
 };
 
+void decide_pass_fail(SiteResult &result, const Config &config) {
+#ifdef DEBUG_BUILD
+    float threshold_dbg = static_cast<float>(result.considered) / 2.0;
+    std::cerr << "DEBUG: Position " << result.position << " considered in "
+              << result.considered
+              << " files. map_qual_count=" << result.map_qual_count
+              << ", orientation_count=" << result.orientation_count
+              << ", strand_bias_count=" << result.strand_bias_count
+              << ", threshold=" << threshold_dbg << std::endl;
+#endif
+
+    if (result.sample_index < 0) {
+        result.fail_reasons |= REASON_MISSING;
+    }
+    if (result.considered == 0) {
+        result.fail_reasons |= REASON_LOW_ALT;
+    }
+    if (config.filter_on_map_qual &&
+        2 * result.map_qual_count >= result.considered) {
+        result.fail_reasons |= REASON_MAP_QUAL;
+    }
+    if (config.filter_on_orientation &&
+        2 * result.orientation_count >= result.considered) {
+        result.fail_reasons |= REASON_ORIENTATION;
+    }
+    if (config.filter_on_strand_bias &&
+        2 * result.strand_bias_count >= result.considered) {
+        result.fail_reasons |= REASON_STRAND_BIAS;
+    }
+}
+
 SiteResult count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                             const std::vector<HeaderInfo> &header_infos,
                             const Config &config, HtsBuffer &ad_buffer) {
@@ -358,7 +389,9 @@ SiteResult count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
         // manually
         bcf1_t *reci = bcf_sr_get_line(sr, i);
 
-        result.sample_index = i;
+        if (result.sample_index < 0) {
+            result.sample_index = i;
+        }
         result.position = reci->pos + 1; // Store the 1-based position
 
         // Extract the Allele Depth (AD) values - populates an array
@@ -421,39 +454,8 @@ SiteResult count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
 #endif
     }
 
+    decide_pass_fail(result, config);
     return result;
-}
-
-unsigned int decide_pass_fail(const SiteResult &result, const Config &config) {
-    unsigned int fail_reasons = 0;
-#ifdef DEBUG_BUILD
-    float threshold_dbg = static_cast<float>(result.considered) / 2.0;
-    std::cerr << "DEBUG: Position " << result.position << " considered in "
-              << result.considered
-              << " files. map_qual_count=" << result.map_qual_count
-              << ", orientation_count=" << result.orientation_count
-              << ", strand_bias_count=" << result.strand_bias_count
-              << ", threshold=" << threshold_dbg << std::endl;
-#endif
-
-    // Filtering logic:
-    // Check if we are filtering on each of the filter flags
-    // If YES, then allow the `flag_ok` variable to be false when
-    // the threshold is exceeded
-    // If NO, then the `flag_ok` variable is always true
-    if (config.filter_on_map_qual &&
-        2 * result.map_qual_count >= result.considered) {
-        fail_reasons |= REASON_MAP_QUAL;
-    }
-    if (config.filter_on_orientation &&
-        2 * result.orientation_count >= result.considered) {
-        fail_reasons |= REASON_ORIENTATION;
-    }
-    if (config.filter_on_strand_bias &&
-        2 * result.strand_bias_count >= result.considered) {
-        fail_reasons |= REASON_STRAND_BIAS;
-    }
-    return fail_reasons;
 }
 
 int main(int argc, char **argv) {
@@ -620,16 +622,12 @@ int main(int argc, char **argv) {
         SiteResult result =
             count_site_flags(sr.get(), layout, header_infos, config, ad_buffer);
 
-        unsigned filter_flags = decide_pass_fail(result, config);
+        if (result.fail_reasons & (REASON_MISSING | REASON_LOW_ALT)) {
+            continue;
+        }
 
         // Build the representative record
         bcf1_t *src = bcf_sr_get_line(sr.get(), result.sample_index);
-        if (!src->pos + 1 == result.position) {
-            std::cerr << "Error: Position mismatch between src record and "
-                         "result.position."
-                      << std::endl;
-            return 1;
-        }
         bcf_hdr_t *rep_hdr = bcf_sr_get_header(sr.get(), result.sample_index);
         bcf_unpack(src, BCF_UN_STR); // ID + alleles
 
