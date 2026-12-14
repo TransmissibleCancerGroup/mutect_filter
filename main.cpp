@@ -1,17 +1,23 @@
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <htslib/hts.h>
 #include <htslib/synced_bcf_reader.h>
 #include <htslib/vcf.h>
+#include <iomanip>
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "CLI11.hpp"
+
+using HdrPtr = std::unique_ptr<bcf_hdr_t, decltype(&bcf_hdr_destroy)>;
 
 struct FilterPositions {
     int map_qual_idx;
@@ -623,6 +629,51 @@ std::string current_time_string() {
     return oss.str();
 }
 
+static bool keep_header_line(const bcf_hrec_t *h) {
+    switch (h->type) {
+    case BCF_HL_INFO:
+    case BCF_HL_FMT:
+    case BCF_HL_FLT:
+        return false;
+    case BCF_HL_GEN:
+        return std::strcmp(h->key, "fileformat") != 0 &&
+               std::strcmp(h->key, "filtering_status") != 0 &&
+               std::strcmp(h->key, "tumor_sample") != 0 &&
+               std::strcmp(h->key, "normal_sample") != 0;
+    default:
+        return true;
+    }
+}
+
+static HdrPtr build_sites_header(const bcf_hdr_t *src) {
+    HdrPtr out(bcf_hdr_init("w"), bcf_hdr_destroy);
+    if (!out) {
+        std::cerr << "Failed to initialize output header" << std::endl;
+        return out;
+    }
+
+    for (int i = 0; i < src->nhrec; ++i) {
+        bcf_hrec_t *h = src->hrec[i];
+        if (!keep_header_line(h)) {
+            continue;
+        }
+        bcf_hrec_t *copy = bcf_hrec_dup(h);
+        if (!copy) {
+            std::cerr << "Failed to duplicate header line '" << h->key << "'"
+                      << std::endl;
+            return HdrPtr(nullptr, bcf_hdr_destroy);
+        }
+
+        if (bcf_hdr_add_hrec(out.get(), copy) < 0) {
+            bcf_hrec_destroy(copy);
+            std::cerr << "Failed to add header line '" << h->key << "'"
+                      << std::endl;
+            return HdrPtr(nullptr, bcf_hdr_destroy);
+        }
+    }
+    return out;
+}
+
 int main(int argc, char **argv) {
     Config config;
     try {
@@ -684,7 +735,6 @@ int main(int argc, char **argv) {
     }
 
     // Make a combined header for the output.
-    using HdrPtr = std::unique_ptr<bcf_hdr_t, decltype(&bcf_hdr_destroy)>;
     HdrPtr merged(bcf_hdr_dup(bcf_sr_get_header(sr.get(), 0)), bcf_hdr_destroy);
     if (!merged) {
         std::cerr << "Failed to duplicate header from first input VCF "
@@ -712,24 +762,13 @@ int main(int argc, char **argv) {
     }
 
     // Sites only; drop samples, INFO and FORMAT
-    HdrPtr out_hdr(bcf_hdr_subset(merged.get(), 0, nullptr, nullptr),
-                   bcf_hdr_destroy);
+    HdrPtr out_hdr = build_sites_header(merged.get());
     if (!out_hdr) {
-        std::cerr << "Failed to merge headers to build an output header"
-                  << std::endl;
         return 1;
     }
 
-    // Wipe some unnecessary items from the output header
-    bcf_hdr_remove(out_hdr.get(), BCF_HL_INFO, nullptr);
-    bcf_hdr_remove(out_hdr.get(), BCF_HL_FMT, nullptr);
-    bcf_hdr_remove(out_hdr.get(), BCF_HL_FLT, nullptr);
-
     // Add our own items to the header
     std::vector<std::string> header_lines;
-
-    header_lines.push_back(
-        "##FILTER=<ID=PASS,Description=\"All filters passed\">");
 
     for (const auto &filter : OUTPUT_FILTERS) {
         auto line = "##FILTER=<ID=" + std::string(filter.id) +
@@ -745,6 +784,12 @@ int main(int argc, char **argv) {
     }
 
     // Log some details about this program run
+    header_lines.push_back(
+        "##filtering_status=Sites filtered by "
+        "mutect_filter. FILTER is PASS, or lists "
+        "each reason the site failed: missing, low_alt_count or a Mutect2 "
+        "filter carried by more than half of the samples considered.");
+
     header_lines.push_back("##mutect_filterVersion=" +
                            std::string(MUTECT_FILTER_VERSION));
 
