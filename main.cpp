@@ -1,3 +1,4 @@
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <htslib/hts.h>
@@ -16,9 +17,6 @@ struct FilterPositions {
     int map_qual_idx;
     int orientation_idx;
     int strand_bias_idx;
-    int pass_idx;
-    int missing_idx;
-    int low_alt_idx;
 };
 
 static int find_filter_id(const bcf_hdr_t *hdr, const char *filter_name) {
@@ -41,12 +39,8 @@ FilterPositions cache_filter_positions(bcf_hdr_t *hdr) {
     int map_qual_idx = find_filter_id(hdr, "map_qual");
     int orientation_idx = find_filter_id(hdr, "orientation");
     int strand_bias_idx = find_filter_id(hdr, "strand_bias");
-    int pass_idx = find_filter_id(hdr, "PASS");
-    int missing_idx = find_filter_id(hdr, "missing");
-    int low_alt_idx = find_filter_id(hdr, "low_alt_count");
 
-    return {map_qual_idx, orientation_idx, strand_bias_idx,
-            pass_idx,     missing_idx,     low_alt_idx};
+    return {map_qual_idx, orientation_idx, strand_bias_idx};
 }
 
 /*
@@ -359,7 +353,7 @@ struct SiteResult {
 };
 
 struct OutputFilter {
-    unsigned reasons;
+    unsigned reason;
     const char *id; // has to be const char*, not string, for constexpr
     const char *description;
 };
@@ -367,13 +361,55 @@ struct OutputFilter {
 constexpr OutputFilter OUTPUT_FILTERS[] = {
     {REASON_MISSING, "missing", "No sample data available for this site"},
     {REASON_LOW_ALT, "low_alt_count",
-     "Not enough samples with sufficient ALT read depth"},
+     "No samples with sufficient ALT read depth"},
     {REASON_MAP_QUAL, "map_qual",
      "Too many samples failed the map quality filter"},
     {REASON_STRAND_BIAS, "strand_bias",
      "Too many samples failed the strand bias filter"},
     {REASON_ORIENTATION, "orientation",
      "Too many samples failed the orientation filter"}};
+constexpr size_t N_OUTPUT_FILTERS = std::size(OUTPUT_FILTERS);
+
+struct OutputFilterIds {
+    int pass;
+    std::array<int, N_OUTPUT_FILTERS> ids;
+};
+
+OutputFilterIds cache_output_filter_ids(bcf_hdr_t *hdr) {
+    OutputFilterIds filter_ids;
+    filter_ids.pass = find_filter_id(hdr, "PASS");
+    for (size_t i = 0; i < N_OUTPUT_FILTERS; ++i) {
+        filter_ids.ids[i] = find_filter_id(hdr, OUTPUT_FILTERS[i].id);
+        if (filter_ids.ids[i] < 0) {
+            std::string msg = "Output filter '" +
+                              std::string(OUTPUT_FILTERS[i].id) +
+                              "' not found in output header.";
+            throw std::runtime_error(msg);
+        }
+    }
+    return filter_ids;
+}
+
+int set_filters(bcf_hdr_t *out_hdr, bcf1_t *out_rec, const SiteResult &result,
+                const OutputFilterIds &out_ids) {
+    // Add our own filters to the output record
+    std::array<int, N_OUTPUT_FILTERS> flt{};
+    int n = 0;
+    for (size_t k = 0; k < N_OUTPUT_FILTERS; ++k) {
+        if (result.fail_reasons & OUTPUT_FILTERS[k].reason) {
+            flt[n++] = out_ids.ids[k];
+        }
+    }
+    if (n == 0) {
+        flt[n++] = out_ids.pass;
+    }
+    if (bcf_update_filter(out_hdr, out_rec, flt.data(), n) < 0) {
+        std::cerr << "Error: Failed to update FILTER for record at position "
+                  << out_rec->pos + 1 << std::endl;
+        return 1;
+    }
+    return 0;
+}
 
 SiteResult decide_pass_fail(const SiteCounts &counts, const Config &config) {
 #ifdef DEBUG_BUILD
@@ -495,7 +531,7 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
 /*
   Validate input - check for a given site that the samples are all biallelic
  */
-int validate(bcf_srs_t *sr, const ReaderLayout &layout) {
+bool all_biallelic(bcf_srs_t *sr, const ReaderLayout &layout) {
     // Input validation step
     for (int i = 0; i < layout.n_samples; ++i) {
         if (!bcf_sr_has_line(sr, i)) {
@@ -511,10 +547,10 @@ int validate(bcf_srs_t *sr, const ReaderLayout &layout) {
             auto chrom = bcf_hdr_id2name(hdr, r->rid);
             std::cerr << chrom << ":" << r->pos + 1 << " has " << r->n_allele
                       << " alleles." << std::endl;
-            return 1;
+            return false;
         }
     }
-    return 0;
+    return true;
 }
 
 int main(int argc, char **argv) {
@@ -641,7 +677,7 @@ int main(int argc, char **argv) {
     }
 
     // Get the FILTER field indices
-    FilterPositions fp = cache_filter_positions(out_hdr.get());
+    OutputFilterIds out_ids = cache_output_filter_ids(out_hdr.get());
 
     // Set up an output VCF to write to either a file or stdout, depending on
     // the config
@@ -687,7 +723,7 @@ int main(int argc, char **argv) {
     // LOOP OVER RECORDS
     while (bcf_sr_next_line(sr.get())) {
         // Check all samples are biallelic, otherwise exit with an error
-        if (validate(sr.get(), layout) == 1) {
+        if (!all_biallelic(sr.get(), layout)) {
             return 1;
         }
 
@@ -722,6 +758,9 @@ int main(int argc, char **argv) {
         bcf_unpack(src, BCF_UN_STR); // ID + alleles
 
         bcf_clear(out_rec.get());
+
+        set_filters(out_hdr.get(), out_rec.get(), result, out_ids);
+
         // Remap the header in case the contigs are not in the same order or
         // have different IDs
         out_rec->rid =
