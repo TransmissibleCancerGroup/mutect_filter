@@ -1,5 +1,29 @@
 cmake_minimum_required(VERSION 3.18)
-project(mutect_filter VERSION 1.0 LANGUAGES C CXX)
+
+# Get version from Git.
+execute_process(
+    COMMAND git describe --tags --match "v[0-9]*" --dirty
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE MF_VERSION_FULL
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+    RESULT_VARIABLE GIT_RESULT
+)
+
+if(GIT_RESULT EQUAL 0)
+    # Remove leading v.
+    string(REGEX REPLACE "^v" "" MF_VERSION_FULL "${MF_VERSION_FULL}")
+
+    # Extract numeric X.Y.Z component.
+    string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" 
+           MF_VERSION_NUMERIC "${MF_VERSION_FULL}")
+else()
+    set(MF_VERSION_FULL "0.0.0-unknown")
+    set(MF_VERSION_NUMERIC "0.0.0")
+endif()
+
+project(mutect_filter VERSION ${MF_VERSION_NUMERIC} LANGUAGES CXX)
+
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -65,6 +89,7 @@ add_executable(mutect_filter main.cpp)
 target_include_directories(mutect_filter SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/CLI11")
 target_link_libraries(mutect_filter PRIVATE htslib::htslib)
 target_compile_definitions(mutect_filter PRIVATE $<$<CONFIG:Debug,RelWithDebInfo>:DEBUG_BUILD>)
+target_compile_definitions(mutect_filter PRIVATE MUTECT_FILTER_VERSION="${MF_VERSION_FULL}")
 
 if(STATIC_BUILD)
   set(MI_BUILD_SHARED OFF CACHE BOOL "" FORCE)
