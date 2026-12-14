@@ -325,6 +325,137 @@ struct ReaderLayout {
     std::optional<int> blacklist;
 };
 
+enum FailReason : unsigned {
+    REASON_MISSING = 1u << 0,
+    REASON_LOW_ALT = 1u << 1,
+    REASON_MAP_QUAL = 1u << 2,
+    REASON_STRAND_BIAS = 1u << 3,
+    REASON_ORIENTATION = 1u << 4,
+};
+
+struct SiteResult {
+    int sample_index = -1;
+    int considered = 0;
+    int map_qual_count = 0;
+    int orientation_count = 0;
+    int strand_bias_count = 0;
+    unsigned fail_reasons = 0;
+    hts_pos_t position = -1;
+    bool pass() const { return fail_reasons == 0; }
+};
+
+SiteResult count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
+                            const std::vector<HeaderInfo> &header_infos,
+                            const Config &config, HtsBuffer &ad_buffer) {
+    SiteResult result;
+
+    for (int i = 0; i < layout.n_samples; ++i) {
+        if (!bcf_sr_has_line(sr, i)) {
+            continue;
+        }
+
+        // Allocation of reci is owned by bcf_srs_t, so no need to free it
+        // manually
+        bcf1_t *reci = bcf_sr_get_line(sr, i);
+
+        result.sample_index = i;
+        result.position = reci->pos + 1; // Store the 1-based position
+
+        // Extract the Allele Depth (AD) values - populates an array
+        // of int values for each allele in each sample
+        int32_t last_alt_ad = get_alt_allele_depth(sr->readers[i].header, reci,
+                                                   header_infos[i], ad_buffer);
+        if (last_alt_ad == bcf_int32_missing) {
+            std::cerr << "WARN: Last AD value is missing for file: "
+                      << sr->readers[i].fname << std::endl;
+        }
+        if (last_alt_ad >= config.minimum_depth) {
+#ifdef DEBUG_BUILD
+            std::cerr << "DEBUG: Last AD value for file "
+                      << sr->readers[i].fname << " at position "
+                      << reci->pos + 1 << " is " << last_alt_ad << ".\n";
+#endif
+            // Can extract flags for this row
+            result.considered++;
+
+            // Unpack this record's filter fields
+            bcf_unpack(reci, BCF_UN_FLT);
+
+            const auto &fp = header_infos[i].filter_positions;
+
+            for (int j = 0; j < reci->d.n_flt; ++j) {
+                int filter_id = reci->d.flt[j];
+                if (filter_id == fp.mapqual_idx) {
+#ifdef DEBUG_BUILD
+                    std::cerr << "DEBUG: Found map_qual filter in file "
+                              << sr->readers[i].fname << " at position "
+                              << reci->pos + 1 << ".\n";
+#endif
+                    result.map_qual_count++;
+                } else if (filter_id == fp.orientation_idx) {
+#ifdef DEBUG_BUILD
+                    std::cerr << "DEBUG: Found orientation filter "
+                                 "in file "
+                              << sr->readers[i].fname << " at position "
+                              << reci->pos + 1 << ".\n";
+#endif
+                    result.orientation_count++;
+                } else if (filter_id == fp.strandbias_idx) {
+#ifdef DEBUG_BUILD
+                    std::cerr << "DEBUG: Found strand_bias filter "
+                                 "in file "
+                              << sr->readers[i].fname << " at position "
+                              << result.position << ".\n";
+#endif
+                    result.strand_bias_count++;
+                }
+            }
+        }
+#ifdef DEBUG_BUILD
+        else {
+            std::cerr << "DEBUG: Last AD value for file "
+                      << sr->readers[i].fname << " at position "
+                      << result.position << " is " << last_alt_ad
+                      << ", not considered.\n";
+        }
+#endif
+    }
+
+    return result;
+}
+
+unsigned int decide_pass_fail(const SiteResult &result, const Config &config) {
+    unsigned int fail_reasons = 0;
+#ifdef DEBUG_BUILD
+    float threshold_dbg = static_cast<float>(result.considered) / 2.0;
+    std::cerr << "DEBUG: Position " << result.position << " considered in "
+              << result.considered
+              << " files. map_qual_count=" << result.map_qual_count
+              << ", orientation_count=" << result.orientation_count
+              << ", strand_bias_count=" << result.strand_bias_count
+              << ", threshold=" << threshold_dbg << std::endl;
+#endif
+
+    // Filtering logic:
+    // Check if we are filtering on each of the filter flags
+    // If YES, then allow the `flag_ok` variable to be false when
+    // the threshold is exceeded
+    // If NO, then the `flag_ok` variable is always true
+    if (config.filter_on_map_qual &&
+        2 * result.map_qual_count >= result.considered) {
+        fail_reasons |= REASON_MAP_QUAL;
+    }
+    if (config.filter_on_orientation &&
+        2 * result.orientation_count >= result.considered) {
+        fail_reasons |= REASON_ORIENTATION;
+    }
+    if (config.filter_on_strand_bias &&
+        2 * result.strand_bias_count >= result.considered) {
+        fail_reasons |= REASON_STRAND_BIAS;
+    }
+    return fail_reasons;
+}
+
 int main(int argc, char **argv) {
     Config config;
     try {
@@ -486,118 +617,20 @@ int main(int argc, char **argv) {
             continue;
         }
 
-        int rep = -1;
-        int considered = 0;
-        int map_qual_count = 0;
-        int orientation_count = 0;
-        int strand_bias_count = 0;
-        hts_pos_t position = -1; // Initialize position to an invalid value
+        SiteResult result =
+            count_site_flags(sr.get(), layout, header_infos, config, ad_buffer);
 
-        for (int i = 0; i < layout.n_samples; ++i) {
-            if (!bcf_sr_has_line(sr.get(), i)) {
-                continue;
-            }
-
-            // Allocation of reci is owned by bcf_srs_t, so no need to free it
-            // manually
-            bcf1_t *reci = bcf_sr_get_line(sr.get(), i);
-            position = reci->pos + 1; // 1-based position for reporting
-
-            if (rep < 0) {
-                rep = i;
-            }
-
-            // Extract the Allele Depth (AD) values - populates an array
-            // of int values for each allele in each sample
-            int32_t last_alt_ad = get_alt_allele_depth(
-                sr->readers[i].header, reci, header_infos[i], ad_buffer);
-            if (last_alt_ad == bcf_int32_missing) {
-                std::cerr << "WARN: Last AD value is missing for file: "
-                          << filenames[i] << std::endl;
-            }
-            if (last_alt_ad >= config.minimum_depth) {
-#ifdef DEBUG_BUILD
-                std::cerr << "DEBUG: Last AD value for file " << filenames[i]
-                          << " at position " << position << " is "
-                          << last_alt_ad << ".\n";
-#endif
-                // Can extract flags for this row
-                considered++;
-
-                // Unpack this record's filter fields
-                bcf_unpack(reci, BCF_UN_FLT);
-
-                const auto &fp = header_infos[i].filter_positions;
-
-                for (int j = 0; j < reci->d.n_flt; ++j) {
-                    int filter_id = reci->d.flt[j];
-                    if (filter_id == fp.mapqual_idx) {
-#ifdef DEBUG_BUILD
-                        std::cerr << "DEBUG: Found map_qual filter in file "
-                                  << filenames[i] << " at position " << position
-                                  << ".\n";
-#endif
-                        map_qual_count++;
-                    } else if (filter_id == fp.orientation_idx) {
-#ifdef DEBUG_BUILD
-                        std::cerr << "DEBUG: Found orientation filter "
-                                     "in file "
-                                  << filenames[i] << " at position " << position
-                                  << ".\n";
-#endif
-                        orientation_count++;
-                    } else if (filter_id == fp.strandbias_idx) {
-#ifdef DEBUG_BUILD
-                        std::cerr << "DEBUG: Found strand_bias filter "
-                                     "in file "
-                                  << filenames[i] << " at position " << position
-                                  << ".\n";
-#endif
-                        strand_bias_count++;
-                    }
-                }
-            }
-#ifdef DEBUG_BUILD
-            else {
-                std::cerr << "DEBUG: Last AD value for file " << filenames[i]
-                          << " at position " << position << " is "
-                          << last_alt_ad << ", not considered.\n";
-            }
-#endif
-        }
-
-        // If considered == 0, it is impossible to have a negative rep or
-        // position, but I check anyway to document these values.
-        if (considered == 0 || rep < 0 || position < 0) {
-            continue;
-        }
-
-        const float threshold = static_cast<float>(considered) / 2.0;
-#ifdef DEBUG_BUILD
-        std::cerr << "DEBUG: Position " << position << " considered in "
-                  << considered << " files. map_qual_count=" << map_qual_count
-                  << ", orientation_count=" << orientation_count
-                  << ", strand_bias_count=" << strand_bias_count
-                  << ", threshold=" << threshold << std::endl;
-#endif
-
-        // Filtering logic:
-        // Check if we are filtering on each of the filter flags
-        // If YES, then allow the `flag_ok` variable to be false when
-        // the threshold is exceeded
-        // If NO, then the `flag_ok` variable is always true
-        const bool map_qual_ok =
-            config.filter_on_map_qual ? map_qual_count < threshold : true;
-        const bool orientation_ok =
-            config.filter_on_orientation ? orientation_count < threshold : true;
-        const bool strand_bias_ok =
-            config.filter_on_strand_bias ? strand_bias_count < threshold : true;
-
-        const bool pass = map_qual_ok && orientation_ok && strand_bias_ok;
+        unsigned filter_flags = decide_pass_fail(result, config);
 
         // Build the representative record
-        bcf1_t *src = bcf_sr_get_line(sr.get(), rep);
-        bcf_hdr_t *rep_hdr = bcf_sr_get_header(sr.get(), rep);
+        bcf1_t *src = bcf_sr_get_line(sr.get(), result.sample_index);
+        if (!src->pos + 1 == result.position) {
+            std::cerr << "Error: Position mismatch between src record and "
+                         "result.position."
+                      << std::endl;
+            return 1;
+        }
+        bcf_hdr_t *rep_hdr = bcf_sr_get_header(sr.get(), result.sample_index);
         bcf_unpack(src, BCF_UN_STR); // ID + alleles
 
         bcf_clear(out_rec.get());
@@ -617,7 +650,7 @@ int main(int argc, char **argv) {
         // field.
         if (bcf_update_id(out_hdr.get(), out_rec.get(), src->d.id) < 0) {
             std::cerr << "Error: Failed to update ID for record at position "
-                      << position << std::endl;
+                      << out_rec->pos + 1 << std::endl;
             return 1;
         }
 
@@ -626,13 +659,13 @@ int main(int argc, char **argv) {
                                const_cast<const char **>(src->d.allele),
                                src->n_allele) < 0) {
             std::cerr << "Error: Failed to update alleles for record at "
-                      << position << std::endl;
+                      << out_rec->pos + 1 << std::endl;
             return 1;
         }
 
-        if (pass) {
+        if (result.pass()) {
 #ifdef DEBUG_BUILD
-            std::cerr << "DEBUG: Position " << position
+            std::cerr << "DEBUG: Position " << out_rec->pos + 1
                       << " passes all filters.\n";
 #endif
             // Write out_rec to output
@@ -650,7 +683,11 @@ int main(int argc, char **argv) {
                 }
             }
 #ifdef DEBUG_BUILD
-            std::cerr << "DEBUG: FAIL: Position " << out_rec->pos + 1
+            bool map_qual_ok = (filter_flags & REASON_MAP_QUAL) == 0;
+            bool orientation_ok = (filter_flags & REASON_ORIENTATION) == 0;
+            bool strand_bias_ok = (filter_flags & REASON_STRAND_BIAS) == 0;
+            std::cerr << std::boolalpha << "DEBUG: FAIL: Position "
+                      << out_rec->pos + 1
                       << " fails filters. map_qual_ok=" << map_qual_ok
                       << ", orientation_ok=" << orientation_ok
                       << ", strand_bias_ok=" << strand_bias_ok << std::endl;
