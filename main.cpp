@@ -375,16 +375,19 @@ struct OutputFilterIds {
     std::array<int, N_OUTPUT_FILTERS> ids;
 };
 
-OutputFilterIds cache_output_filter_ids(bcf_hdr_t *hdr) {
+std::optional<OutputFilterIds> cache_output_filter_ids(bcf_hdr_t *hdr) {
     OutputFilterIds filter_ids;
     filter_ids.pass = find_filter_id(hdr, "PASS");
+    if (filter_ids.pass < 0) {
+        std::cerr << "PASS filter not found in output header." << std::endl;
+        return std::nullopt;
+    }
     for (size_t i = 0; i < N_OUTPUT_FILTERS; ++i) {
         filter_ids.ids[i] = find_filter_id(hdr, OUTPUT_FILTERS[i].id);
         if (filter_ids.ids[i] < 0) {
-            std::string msg = "Output filter '" +
-                              std::string(OUTPUT_FILTERS[i].id) +
-                              "' not found in output header.";
-            throw std::runtime_error(msg);
+            std::cerr << "Output filter '" << std::string(OUTPUT_FILTERS[i].id)
+                      << "' not found in output header." << std::endl;
+            return std::nullopt;
         }
     }
     return filter_ids;
@@ -677,7 +680,11 @@ int main(int argc, char **argv) {
     }
 
     // Get the FILTER field indices
-    OutputFilterIds out_ids = cache_output_filter_ids(out_hdr.get());
+    auto out_ids = cache_output_filter_ids(out_hdr.get());
+    if (!out_ids) {
+        std::cerr << "Failed to cache output filter IDs" << std::endl;
+        return 1;
+    }
 
     // Set up an output VCF to write to either a file or stdout, depending on
     // the config
@@ -739,17 +746,13 @@ int main(int argc, char **argv) {
 
         SiteResult result = decide_pass_fail(counts, config);
 
-        if (result.fail_reasons & (REASON_MISSING | REASON_LOW_ALT)) {
-            continue;
-        }
-
         // Build the representative record
         int rep_index = result.counts.sample_index >= 0
                             ? result.counts.sample_index
                             : layout.whitelist.value_or(-1);
         if (rep_index < 0 || !bcf_sr_has_line(sr.get(), rep_index)) {
             std::cerr << "Error: No representative record found for position "
-                      << result.counts.position << std::endl;
+                      << bcf_sr_get_line(sr.get(), 0)->pos + 1 << std::endl;
             return 1;
         }
 
@@ -758,8 +761,6 @@ int main(int argc, char **argv) {
         bcf_unpack(src, BCF_UN_STR); // ID + alleles
 
         bcf_clear(out_rec.get());
-
-        set_filters(out_hdr.get(), out_rec.get(), result, out_ids);
 
         // Remap the header in case the contigs are not in the same order or
         // have different IDs
@@ -787,6 +788,10 @@ int main(int argc, char **argv) {
                                src->n_allele) < 0) {
             std::cerr << "Error: Failed to update alleles for record at "
                       << out_rec->pos + 1 << std::endl;
+            return 1;
+        }
+
+        if (set_filters(out_hdr.get(), out_rec.get(), result, *out_ids) != 0) {
             return 1;
         }
 
