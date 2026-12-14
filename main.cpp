@@ -295,6 +295,8 @@ Config parse_args(int argc, char **argv) {
         "--filter-on-strand-bias,!--no-filter-on-strand-bias",
         config.filter_on_strand_bias,
         "Enable or disable filtering on strand bias flag (default: enabled)");
+    app.set_version_flag("-v,--version", MUTECT_FILTER_VERSION,
+                         "Print version information and exit");
 
     try {
         app.parse(argc, argv);
