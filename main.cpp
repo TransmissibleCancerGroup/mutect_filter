@@ -556,6 +556,39 @@ bool all_biallelic(bcf_srs_t *sr, const ReaderLayout &layout) {
     return true;
 }
 
+struct OutputInfo {
+    const char *id;
+    const char *description;
+    int SiteCounts::*field;
+};
+
+constexpr OutputInfo OUTPUT_INFO[] = {
+    {"considered", "Number of samples considered for this site",
+     &SiteCounts::considered},
+    {"map_qual_count", "Number of samples carrying the map quality filter",
+     &SiteCounts::map_qual_count},
+    {"orientation_count", "Number of samples carrying the orientation filter",
+     &SiteCounts::orientation_count},
+    {"strand_bias_count", "Number of samples carrying the strand bias filter",
+     &SiteCounts::strand_bias_count}};
+constexpr size_t N_OUTPUT_INFO = std::size(OUTPUT_INFO);
+
+int set_output_info(bcf_hdr_t *out_hdr, bcf1_t *out_rec,
+                    const SiteCounts &counts) {
+
+    for (size_t k = 0; k < N_OUTPUT_INFO; ++k) {
+        int32_t value = counts.*(OUTPUT_INFO[k].field);
+        if (bcf_update_info_int32(out_hdr, out_rec, OUTPUT_INFO[k].id, &value,
+                                  1) < 0) {
+            std::cerr << "Error: Failed to update INFO field '"
+                      << OUTPUT_INFO[k].id << "' for record at position "
+                      << out_rec->pos + 1 << std::endl;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     Config config;
     try {
@@ -587,7 +620,8 @@ int main(int argc, char **argv) {
               << std::endl;
 #endif
 
-    // Process the VCF files into a list, including the whitelist and blacklist
+    // Process the VCF files into a list, including the whitelist and
+    // blacklist
     std::vector<std::string> filenames = config.sample_vcfs;
     ReaderLayout layout{static_cast<int>(config.sample_vcfs.size())};
 
@@ -674,6 +708,19 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
+
+    for (const auto &info : OUTPUT_INFO) {
+        if (bcf_hdr_append(out_hdr.get(),
+                           ("##INFO=<ID=" + std::string(info.id) +
+                            ",Number=1,Type=Integer,Description=\"" +
+                            info.description + "\">")
+                               .c_str()) < 0) {
+            std::cerr << "Failed to append INFO line for " << info.id
+                      << " to output header" << std::endl;
+            return 1;
+        }
+    }
+
     if (bcf_hdr_sync(out_hdr.get()) < 0) {
         std::cerr << "Failed to sync output header" << std::endl;
         return 1;
@@ -686,8 +733,8 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    // Set up an output VCF to write to either a file or stdout, depending on
-    // the config
+    // Set up an output VCF to write to either a file or stdout, depending
+    // on the config
     const std::string output_mode =
         hts_write_mode(config.format); // e.g., "wz" for compressed VCF
     std::unique_ptr<htsFile, decltype(&hts_close)> out_vcf(
@@ -774,8 +821,8 @@ int main(int argc, char **argv) {
         out_rec->pos = src->pos;
         bcf_float_set_missing(out_rec->qual);
 
-        // Update the ID with a check for success. d.id is a char* for the ID
-        // field.
+        // Update the ID with a check for success. d.id is a char* for the
+        // ID field.
         if (bcf_update_id(out_hdr.get(), out_rec.get(), src->d.id) < 0) {
             std::cerr << "Error: Failed to update ID for record at position "
                       << out_rec->pos + 1 << std::endl;
@@ -792,6 +839,10 @@ int main(int argc, char **argv) {
         }
 
         if (set_filters(out_hdr.get(), out_rec.get(), result, *out_ids) != 0) {
+            return 1;
+        }
+
+        if (set_output_info(out_hdr.get(), out_rec.get(), counts) != 0) {
             return 1;
         }
 
@@ -837,9 +888,9 @@ int main(int argc, char **argv) {
     if (write_fail_vcf) {
         int retval = hts_close(fail_vcf.release());
         if (retval < 0) {
-            std::cerr
-                << "Error: Failed to close failing VCF file with error code "
-                << retval << std::endl;
+            std::cerr << "Error: Failed to close failing VCF file with "
+                         "error code "
+                      << retval << std::endl;
             return 1;
         }
     }
