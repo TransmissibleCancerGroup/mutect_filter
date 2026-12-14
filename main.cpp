@@ -20,7 +20,9 @@ struct FilterPositions {
 
 static int find_filter_id(const bcf_hdr_t *hdr, const char *filter_name) {
     int id = bcf_hdr_id2int(hdr, BCF_DT_ID, filter_name);
-    return id >= 0 ? id : -1; // Return -1 if not found
+    return bcf_hdr_idinfo_exists(hdr, BCF_HL_FLT, id)
+               ? id
+               : -1; // Return -1 if not found
 }
 
 /*
