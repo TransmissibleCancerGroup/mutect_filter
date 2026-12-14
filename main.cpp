@@ -20,20 +20,19 @@ struct FilterPositions {
 
 static int find_filter_id(const bcf_hdr_t *hdr, const char *filter_name) {
     int id = bcf_hdr_id2int(hdr, BCF_DT_ID, filter_name);
-    return bcf_hdr_idinfo_exists(hdr, BCF_HL_FLT, id)
-               ? id
-               : -1; // Return -1 if not found
+    // Return -1 if not found
+    return bcf_hdr_idinfo_exists(hdr, BCF_HL_FLT, id) ? id : -1;
 }
 
 /*
   cache_filter_positions
   --
-    This is a helper function to cache to index positions in which to
+    This is a helper function to cache the header dictionary IDs in which to
     find the MAPQUAL, ORIENTATION and STRANDBIAS flags.
 
     hdr     pointer to a vcf header file
 
-    returns: FilterPositions struct containing indices of each filter flag
+    returns: FilterPositions struct containing IDs of each filter flag
  */
 FilterPositions cache_filter_positions(bcf_hdr_t *hdr) {
     int mapqual_idx = find_filter_id(hdr, "map_qual");
