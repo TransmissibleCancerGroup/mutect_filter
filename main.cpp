@@ -351,7 +351,7 @@ struct SiteResult {
         : counts(counts_), fail_reasons(fail_reasons_) {}
 };
 
-SiteResult decide_pass_fail(SiteCounts &counts, const Config &config) {
+SiteResult decide_pass_fail(const SiteCounts &counts, const Config &config) {
 #ifdef DEBUG_BUILD
     float threshold_dbg = static_cast<float>(counts.considered) / 2.0;
     std::cerr << "DEBUG: Position " << counts.position << " considered in "
