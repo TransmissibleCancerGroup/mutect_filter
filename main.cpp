@@ -13,9 +13,12 @@
 #include "CLI11.hpp"
 
 struct FilterPositions {
-    int mapqual_idx;
+    int map_qual_idx;
     int orientation_idx;
-    int strandbias_idx;
+    int strand_bias_idx;
+    int pass_idx;
+    int missing_idx;
+    int low_alt_idx;
 };
 
 static int find_filter_id(const bcf_hdr_t *hdr, const char *filter_name) {
@@ -35,11 +38,15 @@ static int find_filter_id(const bcf_hdr_t *hdr, const char *filter_name) {
     returns: FilterPositions struct containing IDs of each filter flag
  */
 FilterPositions cache_filter_positions(bcf_hdr_t *hdr) {
-    int mapqual_idx = find_filter_id(hdr, "map_qual");
+    int map_qual_idx = find_filter_id(hdr, "map_qual");
     int orientation_idx = find_filter_id(hdr, "orientation");
-    int strandbias_idx = find_filter_id(hdr, "strand_bias");
+    int strand_bias_idx = find_filter_id(hdr, "strand_bias");
+    int pass_idx = find_filter_id(hdr, "PASS");
+    int missing_idx = find_filter_id(hdr, "missing");
+    int low_alt_idx = find_filter_id(hdr, "low_alt_count");
 
-    return {mapqual_idx, orientation_idx, strandbias_idx};
+    return {map_qual_idx, orientation_idx, strand_bias_idx,
+            pass_idx,     missing_idx,     low_alt_idx};
 }
 
 /*
@@ -79,7 +86,7 @@ std::vector<HeaderInfo> process_headers(bcf_srs_t *sr, const int nfiles) {
         }
 
         auto positions = cache_filter_positions(hdr);
-        if (positions.mapqual_idx < 0) {
+        if (positions.map_qual_idx < 0) {
             std::cerr << "WARN: 'map_qual' filter not found in header of file "
                       << sr->readers[i].fname << std::endl;
         }
@@ -88,7 +95,7 @@ std::vector<HeaderInfo> process_headers(bcf_srs_t *sr, const int nfiles) {
                 << "WARN: 'orientation' filter not found in header of file "
                 << sr->readers[i].fname << std::endl;
         }
-        if (positions.strandbias_idx < 0) {
+        if (positions.strand_bias_idx < 0) {
             std::cerr
                 << "WARN: 'strand_bias' filter not found in header of file "
                 << sr->readers[i].fname << std::endl;
@@ -351,6 +358,23 @@ struct SiteResult {
         : counts(counts_), fail_reasons(fail_reasons_) {}
 };
 
+struct OutputFilter {
+    unsigned reasons;
+    const char *id; // has to be const char*, not string, for constexpr
+    const char *description;
+};
+
+constexpr OutputFilter OUTPUT_FILTERS[] = {
+    {REASON_MISSING, "missing", "No sample data available for this site"},
+    {REASON_LOW_ALT, "low_alt_count",
+     "Not enough samples with sufficient ALT read depth"},
+    {REASON_MAP_QUAL, "map_qual",
+     "Too many samples failed the map quality filter"},
+    {REASON_STRAND_BIAS, "strand_bias",
+     "Too many samples failed the strand bias filter"},
+    {REASON_ORIENTATION, "orientation",
+     "Too many samples failed the orientation filter"}};
+
 SiteResult decide_pass_fail(const SiteCounts &counts, const Config &config) {
 #ifdef DEBUG_BUILD
     float threshold_dbg = static_cast<float>(counts.considered) / 2.0;
@@ -429,7 +453,7 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
 
             for (int j = 0; j < reci->d.n_flt; ++j) {
                 int filter_id = reci->d.flt[j];
-                if (filter_id == fp.mapqual_idx) {
+                if (filter_id == fp.map_qual_idx) {
 #ifdef DEBUG_BUILD
                     std::cerr << "DEBUG: Found map_qual filter in file "
                               << sr->readers[i].fname << " at position "
@@ -444,7 +468,7 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                               << reci->pos + 1 << ".\n";
 #endif
                     counts.orientation_count++;
-                } else if (filter_id == fp.strandbias_idx) {
+                } else if (filter_id == fp.strand_bias_idx) {
 #ifdef DEBUG_BUILD
                     std::cerr << "DEBUG: Found strand_bias filter "
                                  "in file "
@@ -466,6 +490,31 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
     }
 
     return counts;
+}
+
+/*
+  Validate input - check for a given site that the samples are all biallelic
+ */
+int validate(bcf_srs_t *sr, const ReaderLayout &layout) {
+    // Input validation step
+    for (int i = 0; i < layout.n_samples; ++i) {
+        if (!bcf_sr_has_line(sr, i)) {
+            continue;
+        }
+        bcf1_t *r = bcf_sr_get_line(sr, i);
+        // Assuming the input files are biallelic, so exit with an error
+        // the are more than just a single REF and ALT allele
+        if (r->n_allele > 2) {
+            std::cerr << "FATAL ERROR: record in file " << sr->readers[i].fname
+                      << " has more than 2 alleles." << std::endl;
+            auto hdr = bcf_sr_get_header(sr, i);
+            auto chrom = bcf_hdr_id2name(hdr, r->rid);
+            std::cerr << chrom << ":" << r->pos + 1 << " has " << r->n_allele
+                      << " alleles." << std::endl;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 int main(int argc, char **argv) {
@@ -544,6 +593,17 @@ int main(int argc, char **argv) {
         }
     }
 
+    // Also add the whitelist header, if present
+    if (layout.whitelist) {
+        if (!bcf_hdr_merge(merged.get(),
+                           bcf_sr_get_header(sr.get(), *layout.whitelist))) {
+            std::cerr << "Failed to merge header from whitelist VCF "
+                      << filenames[*layout.whitelist] << " for output VCF"
+                      << std::endl;
+            return 1;
+        }
+    }
+
     // Sites only; drop samples, INFO and FORMAT
     HdrPtr out_hdr(bcf_hdr_subset(merged.get(), 0, nullptr, nullptr),
                    bcf_hdr_destroy);
@@ -552,13 +612,36 @@ int main(int argc, char **argv) {
                   << std::endl;
         return 1;
     }
+
     bcf_hdr_remove(out_hdr.get(), BCF_HL_INFO, nullptr);
     bcf_hdr_remove(out_hdr.get(), BCF_HL_FMT, nullptr);
 
+    // Set up our own FILTER lines
+    bcf_hdr_remove(out_hdr.get(), BCF_HL_FLT, nullptr);
+    if (bcf_hdr_append(
+            out_hdr.get(),
+            "##FILTER=<ID=PASS,Description=\"All filters passed\">") < 0) {
+        std::cerr << "Failed to append PASS FILTER line to output header"
+                  << std::endl;
+        return 1;
+    }
+    for (const auto &filter : OUTPUT_FILTERS) {
+        if (bcf_hdr_append(out_hdr.get(),
+                           ("##FILTER=<ID=" + std::string(filter.id) +
+                            ",Description=\"" + filter.description + "\">")
+                               .c_str()) < 0) {
+            std::cerr << "Failed to append FILTER line for " << filter.id
+                      << " to output header" << std::endl;
+            return 1;
+        }
+    }
     if (bcf_hdr_sync(out_hdr.get()) < 0) {
         std::cerr << "Failed to sync output header" << std::endl;
         return 1;
     }
+
+    // Get the FILTER field indices
+    FilterPositions fp = cache_filter_positions(out_hdr.get());
 
     // Set up an output VCF to write to either a file or stdout, depending on
     // the config
@@ -603,23 +686,9 @@ int main(int argc, char **argv) {
 
     // LOOP OVER RECORDS
     while (bcf_sr_next_line(sr.get())) {
-        // Input validation step
-        for (int i = 0; i < layout.n_samples; ++i) {
-            if (!bcf_sr_has_line(sr.get(), i)) {
-                continue;
-            }
-            bcf1_t *r = bcf_sr_get_line(sr.get(), i);
-            // Assuming the input files are biallelic, so exit with an error
-            // the are more than just a single REF and ALT allele
-            if (r->n_allele > 2) {
-                std::cerr << "FATAL ERROR: record in file " << filenames[i]
-                          << " has more than 2 alleles." << std::endl;
-                auto hdr = bcf_sr_get_header(sr.get(), i);
-                auto chrom = bcf_hdr_id2name(hdr, r->rid);
-                std::cerr << chrom << ":" << r->pos + 1 << " has "
-                          << r->n_allele << " alleles." << std::endl;
-                return 1;
-            }
+        // Check all samples are biallelic, otherwise exit with an error
+        if (validate(sr.get(), layout) == 1) {
+            return 1;
         }
 
         if (layout.whitelist && !bcf_sr_has_line(sr.get(), *layout.whitelist)) {
@@ -639,9 +708,17 @@ int main(int argc, char **argv) {
         }
 
         // Build the representative record
-        bcf1_t *src = bcf_sr_get_line(sr.get(), result.counts.sample_index);
-        bcf_hdr_t *rep_hdr =
-            bcf_sr_get_header(sr.get(), result.counts.sample_index);
+        int rep_index = result.counts.sample_index >= 0
+                            ? result.counts.sample_index
+                            : layout.whitelist.value_or(-1);
+        if (rep_index < 0 || !bcf_sr_has_line(sr.get(), rep_index)) {
+            std::cerr << "Error: No representative record found for position "
+                      << result.counts.position << std::endl;
+            return 1;
+        }
+
+        bcf1_t *src = bcf_sr_get_line(sr.get(), rep_index);
+        bcf_hdr_t *rep_hdr = bcf_sr_get_header(sr.get(), rep_index);
         bcf_unpack(src, BCF_UN_STR); // ID + alleles
 
         bcf_clear(out_rec.get());
