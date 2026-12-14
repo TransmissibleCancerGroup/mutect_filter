@@ -333,52 +333,63 @@ enum FailReason : unsigned {
     REASON_ORIENTATION = 1u << 4,
 };
 
-struct SiteResult {
+struct SiteCounts {
     int sample_index = -1;
     int considered = 0;
     int map_qual_count = 0;
     int orientation_count = 0;
     int strand_bias_count = 0;
-    unsigned fail_reasons = 0;
     hts_pos_t position = -1;
-    bool pass() const { return fail_reasons == 0; }
 };
 
-void decide_pass_fail(SiteResult &result, const Config &config) {
+struct SiteResult {
+    SiteCounts counts;
+    unsigned fail_reasons;
+    bool pass() const { return fail_reasons == 0; }
+    SiteResult() = delete;
+    SiteResult(const SiteCounts &counts_, unsigned fail_reasons_)
+        : counts(counts_), fail_reasons(fail_reasons_) {}
+};
+
+SiteResult decide_pass_fail(SiteCounts &counts, const Config &config) {
 #ifdef DEBUG_BUILD
-    float threshold_dbg = static_cast<float>(result.considered) / 2.0;
-    std::cerr << "DEBUG: Position " << result.position << " considered in "
-              << result.considered
-              << " files. map_qual_count=" << result.map_qual_count
-              << ", orientation_count=" << result.orientation_count
-              << ", strand_bias_count=" << result.strand_bias_count
+    float threshold_dbg = static_cast<float>(counts.considered) / 2.0;
+    std::cerr << "DEBUG: Position " << counts.position << " considered in "
+              << counts.considered
+              << " files. map_qual_count=" << counts.map_qual_count
+              << ", orientation_count=" << counts.orientation_count
+              << ", strand_bias_count=" << counts.strand_bias_count
               << ", threshold=" << threshold_dbg << std::endl;
 #endif
+    SiteResult result = {counts, 0};
 
-    if (result.sample_index < 0) {
-        result.fail_reasons |= REASON_MISSING;
+    if (counts.sample_index < 0) {
+        result.fail_reasons = REASON_MISSING;
+        return result;
     }
-    if (result.considered == 0) {
-        result.fail_reasons |= REASON_LOW_ALT;
+    if (counts.considered == 0) {
+        result.fail_reasons = REASON_LOW_ALT;
+        return result;
     }
     if (config.filter_on_map_qual &&
-        2 * result.map_qual_count >= result.considered) {
+        2 * counts.map_qual_count >= counts.considered) {
         result.fail_reasons |= REASON_MAP_QUAL;
     }
     if (config.filter_on_orientation &&
-        2 * result.orientation_count >= result.considered) {
+        2 * counts.orientation_count >= counts.considered) {
         result.fail_reasons |= REASON_ORIENTATION;
     }
     if (config.filter_on_strand_bias &&
-        2 * result.strand_bias_count >= result.considered) {
+        2 * counts.strand_bias_count >= counts.considered) {
         result.fail_reasons |= REASON_STRAND_BIAS;
     }
+    return result;
 }
 
-SiteResult count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
+SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                             const std::vector<HeaderInfo> &header_infos,
                             const Config &config, HtsBuffer &ad_buffer) {
-    SiteResult result;
+    SiteCounts counts;
 
     for (int i = 0; i < layout.n_samples; ++i) {
         if (!bcf_sr_has_line(sr, i)) {
@@ -389,10 +400,10 @@ SiteResult count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
         // manually
         bcf1_t *reci = bcf_sr_get_line(sr, i);
 
-        if (result.sample_index < 0) {
-            result.sample_index = i;
+        if (counts.sample_index < 0) {
+            counts.sample_index = i;
         }
-        result.position = reci->pos + 1; // Store the 1-based position
+        counts.position = reci->pos + 1; // Store the 1-based position
 
         // Extract the Allele Depth (AD) values - populates an array
         // of int values for each allele in each sample
@@ -409,7 +420,7 @@ SiteResult count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                       << reci->pos + 1 << " is " << last_alt_ad << ".\n";
 #endif
             // Can extract flags for this row
-            result.considered++;
+            counts.considered++;
 
             // Unpack this record's filter fields
             bcf_unpack(reci, BCF_UN_FLT);
@@ -424,7 +435,7 @@ SiteResult count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                               << sr->readers[i].fname << " at position "
                               << reci->pos + 1 << ".\n";
 #endif
-                    result.map_qual_count++;
+                    counts.map_qual_count++;
                 } else if (filter_id == fp.orientation_idx) {
 #ifdef DEBUG_BUILD
                     std::cerr << "DEBUG: Found orientation filter "
@@ -432,15 +443,15 @@ SiteResult count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                               << sr->readers[i].fname << " at position "
                               << reci->pos + 1 << ".\n";
 #endif
-                    result.orientation_count++;
+                    counts.orientation_count++;
                 } else if (filter_id == fp.strandbias_idx) {
 #ifdef DEBUG_BUILD
                     std::cerr << "DEBUG: Found strand_bias filter "
                                  "in file "
                               << sr->readers[i].fname << " at position "
-                              << result.position << ".\n";
+                              << counts.position << ".\n";
 #endif
-                    result.strand_bias_count++;
+                    counts.strand_bias_count++;
                 }
             }
         }
@@ -448,14 +459,13 @@ SiteResult count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
         else {
             std::cerr << "DEBUG: Last AD value for file "
                       << sr->readers[i].fname << " at position "
-                      << result.position << " is " << last_alt_ad
+                      << counts.position << " is " << last_alt_ad
                       << ", not considered.\n";
         }
 #endif
     }
 
-    decide_pass_fail(result, config);
-    return result;
+    return counts;
 }
 
 int main(int argc, char **argv) {
@@ -619,16 +629,19 @@ int main(int argc, char **argv) {
             continue;
         }
 
-        SiteResult result =
+        SiteCounts counts =
             count_site_flags(sr.get(), layout, header_infos, config, ad_buffer);
+
+        SiteResult result = decide_pass_fail(counts, config);
 
         if (result.fail_reasons & (REASON_MISSING | REASON_LOW_ALT)) {
             continue;
         }
 
         // Build the representative record
-        bcf1_t *src = bcf_sr_get_line(sr.get(), result.sample_index);
-        bcf_hdr_t *rep_hdr = bcf_sr_get_header(sr.get(), result.sample_index);
+        bcf1_t *src = bcf_sr_get_line(sr.get(), result.counts.sample_index);
+        bcf_hdr_t *rep_hdr =
+            bcf_sr_get_header(sr.get(), result.counts.sample_index);
         bcf_unpack(src, BCF_UN_STR); // ID + alleles
 
         bcf_clear(out_rec.get());
@@ -681,9 +694,11 @@ int main(int argc, char **argv) {
                 }
             }
 #ifdef DEBUG_BUILD
-            bool map_qual_ok = (filter_flags & REASON_MAP_QUAL) == 0;
-            bool orientation_ok = (filter_flags & REASON_ORIENTATION) == 0;
-            bool strand_bias_ok = (filter_flags & REASON_STRAND_BIAS) == 0;
+            bool map_qual_ok = (result.fail_reasons & REASON_MAP_QUAL) == 0;
+            bool orientation_ok =
+                (result.fail_reasons & REASON_ORIENTATION) == 0;
+            bool strand_bias_ok =
+                (result.fail_reasons & REASON_STRAND_BIAS) == 0;
             std::cerr << std::boolalpha << "DEBUG: FAIL: Position "
                       << out_rec->pos + 1
                       << " fails filters. map_qual_ok=" << map_qual_ok
