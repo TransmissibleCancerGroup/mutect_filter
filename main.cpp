@@ -613,11 +613,23 @@ int main(int argc, char **argv) {
         }
         out_rec->pos = src->pos;
         bcf_float_set_missing(out_rec->qual);
-        bcf_update_id(out_hdr.get(), out_rec.get(),
-                      src->d.id); // d.id is a char* for the ID field
-        bcf_update_alleles(out_hdr.get(), out_rec.get(),
-                           const_cast<const char **>(src->d.allele),
-                           src->n_allele);
+
+        // Update the ID with a check for success. d.id is a char* for the ID
+        // field.
+        if (bcf_update_id(out_hdr.get(), out_rec.get(), src->d.id) < 0) {
+            std::cerr << "Error: Failed to update ID for record at position "
+                      << position << std::endl;
+            return 1;
+        }
+
+        // Update the alleles and check for success.
+        if (bcf_update_alleles(out_hdr.get(), out_rec.get(),
+                               const_cast<const char **>(src->d.allele),
+                               src->n_allele) < 0) {
+            std::cerr << "Error: Failed to update alleles for record at "
+                      << position << std::endl;
+            return 1;
+        }
 
         if (pass) {
 #ifdef DEBUG_BUILD
