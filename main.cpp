@@ -563,13 +563,17 @@ struct OutputInfo {
 };
 
 constexpr OutputInfo OUTPUT_INFO[] = {
-    {"considered", "Number of samples considered for this site",
+    {"considered",
+     "Number of samples whose ALT read depth was above the minimum threshold",
      &SiteCounts::considered},
-    {"map_qual_count", "Number of samples carrying the map quality filter",
+    {"map_qual_count",
+     "Number of considered samples carrying Mutect2's map_qual filter",
      &SiteCounts::map_qual_count},
-    {"orientation_count", "Number of samples carrying the orientation filter",
+    {"orientation_count",
+     "Number of considered samples carrying Mutect2's orientation filter",
      &SiteCounts::orientation_count},
-    {"strand_bias_count", "Number of samples carrying the strand bias filter",
+    {"strand_bias_count",
+     "Number of considered samples carrying Mutect2's strand_bias filter",
      &SiteCounts::strand_bias_count}};
 constexpr size_t N_OUTPUT_INFO = std::size(OUTPUT_INFO);
 
@@ -709,6 +713,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    // Set up our own INFO lines
     for (const auto &info : OUTPUT_INFO) {
         if (bcf_hdr_append(out_hdr.get(),
                            ("##INFO=<ID=" + std::string(info.id) +
