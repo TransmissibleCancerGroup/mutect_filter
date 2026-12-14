@@ -595,6 +595,34 @@ int set_output_info(bcf_hdr_t *out_hdr, bcf1_t *out_rec,
     return 0;
 }
 
+bool append_header_lines(bcf_hdr_t *out_hdr,
+                         const std::vector<std::string> &lines) {
+    for (const auto &line : lines) {
+        if (bcf_hdr_append(out_hdr, line.c_str()) < 0) {
+            std::cerr << "Failed to append header line: " << line << std::endl;
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string current_time_string() {
+    const auto now = std::chrono::system_clock::now();
+    const std::time_t t = std::chrono::system_clock::to_time_t(now);
+
+    std::tm tm{};
+
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+
+    std::ostringstream oss;
+    oss << std::put_time(&tm, "%a %b %e %H:%M:%S %Y");
+    return oss.str();
+}
+
 int main(int argc, char **argv) {
     Config config;
     try {
@@ -692,40 +720,56 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    // Wipe some unnecessary items from the output header
     bcf_hdr_remove(out_hdr.get(), BCF_HL_INFO, nullptr);
     bcf_hdr_remove(out_hdr.get(), BCF_HL_FMT, nullptr);
-
-    // Set up our own FILTER lines
     bcf_hdr_remove(out_hdr.get(), BCF_HL_FLT, nullptr);
-    if (bcf_hdr_append(
-            out_hdr.get(),
-            "##FILTER=<ID=PASS,Description=\"All filters passed\">") < 0) {
-        std::cerr << "Failed to append PASS FILTER line to output header"
-                  << std::endl;
-        return 1;
-    }
+
+    // Add our own items to the header
+    std::vector<std::string> header_lines;
+
+    header_lines.push_back(
+        "##FILTER=<ID=PASS,Description=\"All filters passed\">");
+
     for (const auto &filter : OUTPUT_FILTERS) {
-        if (bcf_hdr_append(out_hdr.get(),
-                           ("##FILTER=<ID=" + std::string(filter.id) +
-                            ",Description=\"" + filter.description + "\">")
-                               .c_str()) < 0) {
-            std::cerr << "Failed to append FILTER line for " << filter.id
-                      << " to output header" << std::endl;
-            return 1;
-        }
+        auto line = "##FILTER=<ID=" + std::string(filter.id) +
+                    ",Description=\"" + std::string(filter.description) + "\">";
+        header_lines.push_back(line);
     }
 
-    // Set up our own INFO lines
     for (const auto &info : OUTPUT_INFO) {
-        if (bcf_hdr_append(out_hdr.get(),
-                           ("##INFO=<ID=" + std::string(info.id) +
-                            ",Number=1,Type=Integer,Description=\"" +
-                            info.description + "\">")
-                               .c_str()) < 0) {
-            std::cerr << "Failed to append INFO line for " << info.id
-                      << " to output header" << std::endl;
-            return 1;
-        }
+        auto line = "##INFO=<ID=" + std::string(info.id) +
+                    ",Number=1,Type=Integer,Description=\"" + info.description +
+                    "\">";
+        header_lines.push_back(line);
+    }
+
+    // Log some details about this program run
+    header_lines.push_back("##mutect_filterVersion=" +
+                           std::string(MUTECT_FILTER_VERSION));
+
+    auto command_line = "##mutect_filterCommandLine=" + std::string(argv[0]);
+    for (int i = 1; i < argc; ++i) {
+        command_line += " " + std::string(argv[i]);
+    }
+
+    command_line += ("; Date=" + current_time_string());
+
+    header_lines.push_back(command_line);
+
+    std::string param_line = "##mutect_filterParameters=";
+    param_line += "minimum_depth=" + std::to_string(config.minimum_depth);
+    param_line += ";filter_on_map_qual=" +
+                  std::string(config.filter_on_map_qual ? "true" : "false");
+    param_line += ";filter_on_orientation=" +
+                  std::string(config.filter_on_orientation ? "true" : "false");
+    param_line += ";filter_on_strand_bias=" +
+                  std::string(config.filter_on_strand_bias ? "true" : "false");
+
+    header_lines.push_back(param_line);
+
+    if (!append_header_lines(out_hdr.get(), header_lines)) {
+        return 1;
     }
 
     if (bcf_hdr_sync(out_hdr.get()) < 0) {
