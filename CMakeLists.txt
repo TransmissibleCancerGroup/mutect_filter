@@ -22,7 +22,7 @@ else()
     set(MF_VERSION_NUMERIC "0.0.0")
 endif()
 
-project(mutect_filter VERSION ${MF_VERSION_NUMERIC} LANGUAGES CXX)
+project(mutect_filter VERSION ${MF_VERSION_NUMERIC} LANGUAGES C CXX)
 
 
 set(CMAKE_CXX_STANDARD 17)
