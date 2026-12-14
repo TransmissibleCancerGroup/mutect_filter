@@ -1,8 +1,8 @@
+#include <cstdlib>
+#include <cstring>
 #include <htslib/hts.h>
 #include <htslib/synced_bcf_reader.h>
 #include <htslib/vcf.h>
-#include <cstring>
-#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -17,7 +17,6 @@ struct FilterPositions {
     int orientation_idx;
     int strandbias_idx;
 };
-
 
 static int find_filter_id(const bcf_hdr_t *hdr, const char *filter_name) {
     int id = bcf_hdr_id2int(hdr, BCF_DT_ID, filter_name);
@@ -65,8 +64,7 @@ struct HeaderInfo {
 
     returns: vector of HeaderInfo, one per reader in sr, up to nfiles
  */
-std::vector<HeaderInfo>
-process_headers(bcf_srs_t *sr, const int nfiles) {
+std::vector<HeaderInfo> process_headers(bcf_srs_t *sr, const int nfiles) {
     std::vector<HeaderInfo> header_infos(nfiles);
 
     for (int i = 0; i < nfiles; ++i) {
@@ -85,12 +83,14 @@ process_headers(bcf_srs_t *sr, const int nfiles) {
                       << sr->readers[i].fname << std::endl;
         }
         if (positions.orientation_idx < 0) {
-            std::cerr << "WARN: 'orientation' filter not found in header of file "
-                      << sr->readers[i].fname << std::endl;
+            std::cerr
+                << "WARN: 'orientation' filter not found in header of file "
+                << sr->readers[i].fname << std::endl;
         }
         if (positions.strandbias_idx < 0) {
-            std::cerr << "WARN: 'strand_bias' filter not found in header of file "
-                      << sr->readers[i].fname << std::endl;
+            std::cerr
+                << "WARN: 'strand_bias' filter not found in header of file "
+                << sr->readers[i].fname << std::endl;
         }
         header_infos[i].filter_positions = positions;
     }
@@ -216,14 +216,16 @@ int32_t get_alt_allele_depth(bcf_hdr_t *header, bcf1_t *reci,
         std::cerr << "WARN: Expected index (" << index
                   << ") is out of bounds for AD values array of size " << ret
                   << std::endl;
-        return bcf_int32_missing; // Return missing value if index is out of bounds
+        return bcf_int32_missing; // Return missing value if index is out of
+                                  // bounds
     }
 
     if (index != ret - 1) {
         std::cerr << "WARN: Expected index (" << index
                   << ") does not match the last index (" << ret - 1
                   << ") for AD values array of size " << ret << std::endl;
-        return bcf_int32_missing; // Return missing value if index does not match last index
+        return bcf_int32_missing; // Return missing value if index does not
+                                  // match last index
     }
 
     return ad_buffer[index];
@@ -246,16 +248,17 @@ Config parse_args(int argc, char **argv) {
     CLI::App app{"VCF Flag based filtering"};
     Config config;
 
-    app.add_option(
-           "-w,--whitelist", config.whitelist_vcf,
-           "Only consider variants present in this whitelist VCF file (optional)")
+    app.add_option("-w,--whitelist", config.whitelist_vcf,
+                   "Only consider variants present in this whitelist VCF file "
+                   "(optional)")
         ->check(CLI::ExistingFile);
 
-    app.add_option("-b,--blacklist", config.blacklist_vcf,
-                   "Never consider variants present in this blacklist VCF file "
-                   "(optional). If both a whitelist and blacklist are provided, "
-                   "the blacklist takes precedence when the same variant is "
-                   "present in both, i.e. the variant will be skipped.")
+    app.add_option(
+           "-b,--blacklist", config.blacklist_vcf,
+           "Never consider variants present in this blacklist VCF file "
+           "(optional). If both a whitelist and blacklist are provided, "
+           "the blacklist takes precedence when the same variant is "
+           "present in both, i.e. the variant will be skipped.")
         ->check(CLI::ExistingFile);
 
     app.add_option("inputs", config.sample_vcfs, "Input VCF files")
@@ -384,15 +387,15 @@ int main(int argc, char **argv) {
     using HdrPtr = std::unique_ptr<bcf_hdr_t, decltype(&bcf_hdr_destroy)>;
     HdrPtr merged(bcf_hdr_dup(bcf_sr_get_header(sr.get(), 0)), bcf_hdr_destroy);
     if (!merged) {
-        std::cerr << "Failed to duplicate header from first input VCF " << filenames[0]
-                  << " for output VCF" << std::endl;
+        std::cerr << "Failed to duplicate header from first input VCF "
+                  << filenames[0] << " for output VCF" << std::endl;
         return 1;
     }
 
     for (int i = 1; i < layout.n_samples; ++i) {
-      if (!bcf_hdr_merge(merged.get(), bcf_sr_get_header(sr.get(), i))) {
-            std::cerr << "Failed to merge header from input VCF " << filenames[i]
-                      << " for output VCF" << std::endl;
+        if (!bcf_hdr_merge(merged.get(), bcf_sr_get_header(sr.get(), i))) {
+            std::cerr << "Failed to merge header from input VCF "
+                      << filenames[i] << " for output VCF" << std::endl;
             return 1;
         }
     }
@@ -402,7 +405,7 @@ int main(int argc, char **argv) {
                    bcf_hdr_destroy);
     if (!out_hdr) {
         std::cerr << "Failed to merge headers to build an output header"
-                << std::endl;
+                  << std::endl;
         return 1;
     }
     bcf_hdr_remove(out_hdr.get(), BCF_HL_INFO, nullptr);
@@ -415,8 +418,11 @@ int main(int argc, char **argv) {
 
     // Set up an output VCF to write to either a file or stdout, depending on
     // the config
-    const std::string output_mode = hts_write_mode(config.format); // e.g., "wz" for compressed VCF
-    std::unique_ptr<htsFile, decltype(&hts_close)> out_vcf(hts_open(config.pass_output_vcf.c_str(), output_mode.c_str()), hts_close);
+    const std::string output_mode =
+        hts_write_mode(config.format); // e.g., "wz" for compressed VCF
+    std::unique_ptr<htsFile, decltype(&hts_close)> out_vcf(
+        hts_open(config.pass_output_vcf.c_str(), output_mode.c_str()),
+        hts_close);
 
     if (!out_vcf) {
         std::cerr << "Failed to open output VCF file." << std::endl;
@@ -433,8 +439,8 @@ int main(int argc, char **argv) {
     std::unique_ptr<htsFile, decltype(&hts_close)> fail_vcf(nullptr, hts_close);
     const bool write_fail_vcf = !config.fail_output_vcf.empty();
     if (write_fail_vcf) {
-        fail_vcf.reset(hts_open(config.fail_output_vcf.c_str(),
-                                output_mode.c_str()));
+        fail_vcf.reset(
+            hts_open(config.fail_output_vcf.c_str(), output_mode.c_str()));
         if (!fail_vcf || bcf_hdr_write(fail_vcf.get(), out_hdr.get()) < 0) {
             std::cerr << "Error: Failed to write failing VCF header.\n";
             return 1;
@@ -448,7 +454,8 @@ int main(int argc, char **argv) {
 
     HtsBuffer ad_buffer; // Buffer to hold AD values
 
-    std::unique_ptr<bcf1_t, decltype(&bcf_destroy)> out_rec(bcf_init(), bcf_destroy);
+    std::unique_ptr<bcf1_t, decltype(&bcf_destroy)> out_rec(bcf_init(),
+                                                            bcf_destroy);
 
     // LOOP OVER RECORDS
     while (bcf_sr_next_line(sr.get())) {
@@ -490,7 +497,8 @@ int main(int argc, char **argv) {
                 continue;
             }
 
-            // Allocation of reci is owned by bcf_srs_t, so no need to free it manually
+            // Allocation of reci is owned by bcf_srs_t, so no need to free it
+            // manually
             bcf1_t *reci = bcf_sr_get_line(sr.get(), i);
             position = reci->pos + 1; // 1-based position for reporting
 
@@ -500,19 +508,17 @@ int main(int argc, char **argv) {
 
             // Extract the Allele Depth (AD) values - populates an array
             // of int values for each allele in each sample
-            int32_t last_alt_ad =
-                get_alt_allele_depth(sr->readers[i].header, reci,
-                                     header_infos[i], ad_buffer);
+            int32_t last_alt_ad = get_alt_allele_depth(
+                sr->readers[i].header, reci, header_infos[i], ad_buffer);
             if (last_alt_ad == bcf_int32_missing) {
                 std::cerr << "WARN: Last AD value is missing for file: "
-                            << filenames[i] << std::endl;
+                          << filenames[i] << std::endl;
             }
             if (last_alt_ad >= config.minimum_depth) {
 #ifdef DEBUG_BUILD
-                std::cerr << "DEBUG: Last AD value for file "
-                          << filenames[i] << " at position "
-                          << position << " is " << last_alt_ad
-                          << ".\n";
+                std::cerr << "DEBUG: Last AD value for file " << filenames[i]
+                          << " at position " << position << " is "
+                          << last_alt_ad << ".\n";
 #endif
                 // Can extract flags for this row
                 considered++;
@@ -526,26 +532,25 @@ int main(int argc, char **argv) {
                     int filter_id = reci->d.flt[j];
                     if (filter_id == fp.mapqual_idx) {
 #ifdef DEBUG_BUILD
-                        std::cerr
-                            << "DEBUG: Found map_qual filter in file "
-                            << filenames[i] << " at position "
-                            << position << ".\n";
+                        std::cerr << "DEBUG: Found map_qual filter in file "
+                                  << filenames[i] << " at position " << position
+                                  << ".\n";
 #endif
                         map_qual_count++;
                     } else if (filter_id == fp.orientation_idx) {
 #ifdef DEBUG_BUILD
                         std::cerr << "DEBUG: Found orientation filter "
                                      "in file "
-                                  << filenames[i] << " at position "
-                                  << position << ".\n";
+                                  << filenames[i] << " at position " << position
+                                  << ".\n";
 #endif
                         orientation_count++;
                     } else if (filter_id == fp.strandbias_idx) {
 #ifdef DEBUG_BUILD
                         std::cerr << "DEBUG: Found strand_bias filter "
                                      "in file "
-                                  << filenames[i] << " at position "
-                                  << position << ".\n";
+                                  << filenames[i] << " at position " << position
+                                  << ".\n";
 #endif
                         strand_bias_count++;
                     }
@@ -553,10 +558,9 @@ int main(int argc, char **argv) {
             }
 #ifdef DEBUG_BUILD
             else {
-                    std::cerr << "DEBUG: Last AD value for file "
-                              << filenames[i] << " at position "
-                              << position << " is " << last_alt_ad
-                              << ", not considered.\n";
+                std::cerr << "DEBUG: Last AD value for file " << filenames[i]
+                          << " at position " << position << " is "
+                          << last_alt_ad << ", not considered.\n";
             }
 #endif
         }
@@ -569,9 +573,8 @@ int main(int argc, char **argv) {
 
         const float threshold = static_cast<float>(considered) / 2.0;
 #ifdef DEBUG_BUILD
-        std::cerr << "DEBUG: Position " << position
-                  << " considered in " << considered
-                  << " files. map_qual_count=" << map_qual_count
+        std::cerr << "DEBUG: Position " << position << " considered in "
+                  << considered << " files. map_qual_count=" << map_qual_count
                   << ", orientation_count=" << orientation_count
                   << ", strand_bias_count=" << strand_bias_count
                   << ", threshold=" << threshold << std::endl;
@@ -582,15 +585,12 @@ int main(int argc, char **argv) {
         // If YES, then allow the `flag_ok` variable to be false when
         // the threshold is exceeded
         // If NO, then the `flag_ok` variable is always true
-        const bool map_qual_ok = config.filter_on_map_qual
-                               ? map_qual_count < threshold
-                               : true;
-        const bool orientation_ok = config.filter_on_orientation
-                                  ? orientation_count < threshold
-                                  : true;
-        const bool strand_bias_ok = config.filter_on_strand_bias
-                                  ? strand_bias_count < threshold
-                                  : true;
+        const bool map_qual_ok =
+            config.filter_on_map_qual ? map_qual_count < threshold : true;
+        const bool orientation_ok =
+            config.filter_on_orientation ? orientation_count < threshold : true;
+        const bool strand_bias_ok =
+            config.filter_on_strand_bias ? strand_bias_count < threshold : true;
 
         const bool pass = map_qual_ok && orientation_ok && strand_bias_ok;
 
@@ -600,8 +600,10 @@ int main(int argc, char **argv) {
         bcf_unpack(src, BCF_UN_STR); // ID + alleles
 
         bcf_clear(out_rec.get());
-        // Remap the header in case the contigs are not in the same order or have different IDs
-        out_rec->rid = bcf_hdr_name2id(out_hdr.get(), bcf_hdr_id2name(rep_hdr, src->rid));
+        // Remap the header in case the contigs are not in the same order or
+        // have different IDs
+        out_rec->rid =
+            bcf_hdr_name2id(out_hdr.get(), bcf_hdr_id2name(rep_hdr, src->rid));
         if (out_rec->rid < 0) {
             std::cerr << "Error: Contig " << bcf_hdr_id2name(rep_hdr, src->rid)
                       << " not found in output header." << std::endl;
@@ -627,7 +629,8 @@ int main(int argc, char **argv) {
             }
         } else {
             if (write_fail_vcf) {
-                if (bcf_write(fail_vcf.get(), out_hdr.get(), out_rec.get()) < 0) {
+                if (bcf_write(fail_vcf.get(), out_hdr.get(), out_rec.get()) <
+                    0) {
                     std::cerr << "Error: Failed to write failing VCF "
                                  "record.\n";
                     return 1;
@@ -637,20 +640,22 @@ int main(int argc, char **argv) {
             std::cerr << "DEBUG: FAIL: Position " << out_rec->pos + 1
                       << " fails filters. map_qual_ok=" << map_qual_ok
                       << ", orientation_ok=" << orientation_ok
-                      << ", strand_bias_ok=" << strand_bias_ok
-                      << std::endl;
+                      << ", strand_bias_ok=" << strand_bias_ok << std::endl;
 #endif
         }
     }
     int retval = hts_close(out_vcf.release());
     if (retval < 0) {
-        std::cerr << "Error: Failed to close output VCF file with error code " << retval << std::endl;
+        std::cerr << "Error: Failed to close output VCF file with error code "
+                  << retval << std::endl;
         return 1;
     }
     if (write_fail_vcf) {
         int retval = hts_close(fail_vcf.release());
         if (retval < 0) {
-            std::cerr << "Error: Failed to close failing VCF file with error code " << retval << std::endl;
+            std::cerr
+                << "Error: Failed to close failing VCF file with error code "
+                << retval << std::endl;
             return 1;
         }
     }
