@@ -1,5 +1,3 @@
-#include <cstdlib>
-#include <cstring>
 #include <htslib/hts.h>
 #include <htslib/synced_bcf_reader.h>
 #include <htslib/vcf.h>

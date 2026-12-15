@@ -18,7 +18,7 @@ using RecPtr = std::unique_ptr<bcf1_t, decltype(&bcf_destroy)>;
   HtsBuffer
   --
     A wrapper around an array of integers.
-    Used to store filter IDs for filtering VCF records
+    Used to store allele depths for filtering VCF records
 
   Notes:
   Because HTSlib allocates this buffer, for memory safety all copy
