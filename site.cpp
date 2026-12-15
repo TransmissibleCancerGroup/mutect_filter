@@ -28,11 +28,6 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                       << sr->readers[i].fname << std::endl;
         }
         if (last_alt_ad >= config.minimum_depth) {
-#ifdef DEBUG_BUILD
-            std::cerr << "DEBUG: Last AD value for file "
-                      << sr->readers[i].fname << " at position "
-                      << reci->pos + 1 << " is " << last_alt_ad << ".\n";
-#endif
             // Can extract flags for this row
             counts.considered++;
 
@@ -44,54 +39,20 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
             for (int j = 0; j < reci->d.n_flt; ++j) {
                 int filter_id = reci->d.flt[j];
                 if (filter_id == fp.map_qual_idx) {
-#ifdef DEBUG_BUILD
-                    std::cerr << "DEBUG: Found map_qual filter in file "
-                              << sr->readers[i].fname << " at position "
-                              << reci->pos + 1 << ".\n";
-#endif
                     counts.map_qual_count++;
                 } else if (filter_id == fp.orientation_idx) {
-#ifdef DEBUG_BUILD
-                    std::cerr << "DEBUG: Found orientation filter "
-                                 "in file "
-                              << sr->readers[i].fname << " at position "
-                              << reci->pos + 1 << ".\n";
-#endif
                     counts.orientation_count++;
                 } else if (filter_id == fp.strand_bias_idx) {
-#ifdef DEBUG_BUILD
-                    std::cerr << "DEBUG: Found strand_bias filter "
-                                 "in file "
-                              << sr->readers[i].fname << " at position "
-                              << counts.position << ".\n";
-#endif
                     counts.strand_bias_count++;
                 }
             }
         }
-#ifdef DEBUG_BUILD
-        else {
-            std::cerr << "DEBUG: Last AD value for file "
-                      << sr->readers[i].fname << " at position "
-                      << counts.position << " is " << last_alt_ad
-                      << ", not considered.\n";
-        }
-#endif
     }
 
     return counts;
 }
 
 SiteResult decide_pass_fail(const SiteCounts &counts, const Config &config) {
-#ifdef DEBUG_BUILD
-    float threshold_dbg = static_cast<float>(counts.considered) / 2.0;
-    std::cerr << "DEBUG: Position " << counts.position << " considered in "
-              << counts.considered
-              << " files. map_qual_count=" << counts.map_qual_count
-              << ", orientation_count=" << counts.orientation_count
-              << ", strand_bias_count=" << counts.strand_bias_count
-              << ", threshold=" << threshold_dbg << std::endl;
-#endif
     SiteResult result = {counts, 0};
 
     if (counts.sample_index < 0) {

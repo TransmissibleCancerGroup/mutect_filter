@@ -21,27 +21,6 @@ int main(int argc, char **argv) {
                   << std::endl;
         return 1;
     }
-#ifdef DEBUG_BUILD
-    std::cerr << std::boolalpha << "Config arguments:\n"
-              << "Whitelist VCF = " << config.whitelist_vcf << "\n"
-              << "Blacklist VCF = " << config.blacklist_vcf << "\n"
-              << "Sample VCFS:\n";
-    for (const auto &filename : config.sample_vcfs) {
-        std::cerr << "  " << filename << '\n';
-    }
-    std::cerr << "minimum depth = " << config.minimum_depth << '\n'
-              << "pass output VCF (- means stdout) = " << config.pass_output_vcf
-              << '\n'
-              << "fail output VCF (empty means no output) = "
-              << config.fail_output_vcf << '\n'
-              << "output format = " << config.format << '\n'
-              << "filtering on map qual? = " << config.filter_on_map_qual
-              << '\n'
-              << "filtering on orientation? = " << config.filter_on_orientation
-              << '\n'
-              << "filtering on strand bias? = " << config.filter_on_strand_bias
-              << std::endl;
-#endif
 
     // Process the VCF files into a list, including the whitelist and
     // blacklist
@@ -279,10 +258,6 @@ int main(int argc, char **argv) {
         }
 
         if (result.pass()) {
-#ifdef DEBUG_BUILD
-            std::cerr << "DEBUG: Position " << out_rec->pos + 1
-                      << " passes all filters.\n";
-#endif
             // Write out_rec to output
             if (bcf_write(out_vcf.get(), out_hdr.get(), out_rec.get()) < 0) {
                 std::cerr << "Error: Failed to write VCF record.\n";
@@ -297,18 +272,6 @@ int main(int argc, char **argv) {
                     return 1;
                 }
             }
-#ifdef DEBUG_BUILD
-            bool map_qual_ok = (result.fail_reasons & REASON_MAP_QUAL) == 0;
-            bool orientation_ok =
-                (result.fail_reasons & REASON_ORIENTATION) == 0;
-            bool strand_bias_ok =
-                (result.fail_reasons & REASON_STRAND_BIAS) == 0;
-            std::cerr << std::boolalpha << "DEBUG: FAIL: Position "
-                      << out_rec->pos + 1
-                      << " fails filters. map_qual_ok=" << map_qual_ok
-                      << ", orientation_ok=" << orientation_ok
-                      << ", strand_bias_ok=" << strand_bias_ok << std::endl;
-#endif
         }
     }
     int retval = hts_close(out_vcf.release());
