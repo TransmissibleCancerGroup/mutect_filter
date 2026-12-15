@@ -1,5 +1,6 @@
 #include "output.hpp"
 #include <chrono>
+#include <ctime>
 #include <iomanip>
 #include <sstream>
 
@@ -83,6 +84,22 @@ std::string current_time_string() {
     std::ostringstream oss;
     oss << std::put_time(&tm, "%a %b %e %H:%M:%S %Y");
     return oss.str();
+}
+
+static bool keep_header_line(const bcf_hrec_t *h) {
+    switch (h->type) {
+    case BCF_HL_INFO:
+    case BCF_HL_FMT:
+    case BCF_HL_FLT:
+        return false;
+    case BCF_HL_GEN:
+        return std::strcmp(h->key, "fileformat") != 0 &&
+               std::strcmp(h->key, "filtering_status") != 0 &&
+               std::strcmp(h->key, "tumor_sample") != 0 &&
+               std::strcmp(h->key, "normal_sample") != 0;
+    default:
+        return true;
+    }
 }
 
 HdrPtr build_sites_header(const bcf_hdr_t *src) {

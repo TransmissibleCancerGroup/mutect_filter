@@ -3,6 +3,7 @@
 #include "htslib_util.hpp"
 #include <htslib/hts.h>
 #include <htslib/vcf.h>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -18,11 +19,8 @@ struct FilterPositions {
     int strand_bias_idx;
 };
 
-static int find_filter_id(const bcf_hdr_t *hdr, const char *filter_name) {
-    int id = bcf_hdr_id2int(hdr, BCF_DT_ID, filter_name);
-    // Return -1 if not found
-    return bcf_hdr_idinfo_exists(hdr, BCF_HL_FLT, id) ? id : -1;
-}
+int find_filter_id(const bcf_hdr_t *hdr, const char *filter_name);
+
 /*
   cache_filter_positions
   --

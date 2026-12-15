@@ -1,6 +1,11 @@
 #pragma once
 #include "site.hpp"
 #include <array>
+#include <cstring>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <vector>
 
 struct OutputFilter {
     unsigned reason;
@@ -59,21 +64,5 @@ bool append_header_lines(bcf_hdr_t *out_hdr,
                          const std::vector<std::string> &lines);
 
 std::string current_time_string();
-
-static bool keep_header_line(const bcf_hrec_t *h) {
-    switch (h->type) {
-    case BCF_HL_INFO:
-    case BCF_HL_FMT:
-    case BCF_HL_FLT:
-        return false;
-    case BCF_HL_GEN:
-        return std::strcmp(h->key, "fileformat") != 0 &&
-               std::strcmp(h->key, "filtering_status") != 0 &&
-               std::strcmp(h->key, "tumor_sample") != 0 &&
-               std::strcmp(h->key, "normal_sample") != 0;
-    default:
-        return true;
-    }
-}
 
 HdrPtr build_sites_header(const bcf_hdr_t *src);

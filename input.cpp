@@ -1,5 +1,11 @@
 #include "input.hpp"
 
+int find_filter_id(const bcf_hdr_t *hdr, const char *filter_name) {
+    int id = bcf_hdr_id2int(hdr, BCF_DT_ID, filter_name);
+    // Return -1 if not found
+    return bcf_hdr_idinfo_exists(hdr, BCF_HL_FLT, id) ? id : -1;
+}
+
 FilterPositions cache_filter_positions(bcf_hdr_t *hdr) {
     int map_qual_idx = find_filter_id(hdr, "map_qual");
     int orientation_idx = find_filter_id(hdr, "orientation");

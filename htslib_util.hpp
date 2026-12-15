@@ -1,10 +1,13 @@
 #pragma once
 
+#include <cstdint>
+#include <cstdlib>
 #include <htslib/hts.h>
 #include <htslib/synced_bcf_reader.h>
 #include <htslib/vcf.h>
 #include <iostream>
 #include <memory>
+#include <stdexcept>
 
 using HdrPtr = std::unique_ptr<bcf_hdr_t, decltype(&bcf_hdr_destroy)>;
 using SrsPtr = std::unique_ptr<bcf_srs_t, decltype(&bcf_sr_destroy)>;
