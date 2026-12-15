@@ -8,7 +8,6 @@
 #include <htslib/vcf.h>
 #include <iomanip>
 #include <iostream>
-#include <memory>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -16,228 +15,8 @@
 #include <vector>
 
 #include "CLI11.hpp"
-
-using HdrPtr = std::unique_ptr<bcf_hdr_t, decltype(&bcf_hdr_destroy)>;
-
-struct FilterPositions {
-    int map_qual_idx;
-    int orientation_idx;
-    int strand_bias_idx;
-};
-
-static int find_filter_id(const bcf_hdr_t *hdr, const char *filter_name) {
-    int id = bcf_hdr_id2int(hdr, BCF_DT_ID, filter_name);
-    // Return -1 if not found
-    return bcf_hdr_idinfo_exists(hdr, BCF_HL_FLT, id) ? id : -1;
-}
-
-/*
-  cache_filter_positions
-  --
-    This is a helper function to cache the header dictionary IDs in which to
-    find the MAPQUAL, ORIENTATION and STRANDBIAS flags.
-
-    hdr     pointer to a vcf header file
-
-    returns: FilterPositions struct containing IDs of each filter flag
- */
-FilterPositions cache_filter_positions(bcf_hdr_t *hdr) {
-    int map_qual_idx = find_filter_id(hdr, "map_qual");
-    int orientation_idx = find_filter_id(hdr, "orientation");
-    int strand_bias_idx = find_filter_id(hdr, "strand_bias");
-
-    return {map_qual_idx, orientation_idx, strand_bias_idx};
-}
-
-/*
-  HeaderInfo
-  --
-    Brief summary of the information contained in a VCF header:
-    sample names, number of samples and the positions of the pertinent flags
-    (see FilterPositions)
- */
-struct HeaderInfo {
-    std::vector<std::string> sample_names;
-    int number_of_samples;
-    FilterPositions filter_positions;
-};
-
-/*
-  process_headers
-  --
-    Extract header info from a list of input VCF files.
-
-    sr - pointer to a struct representing the set of opened files
-    nfiles - number of input files, not including the whitelist or blacklist
-
-    returns: vector of HeaderInfo, one per reader in sr, up to nfiles
- */
-std::vector<HeaderInfo> process_headers(bcf_srs_t *sr, const int nfiles) {
-    std::vector<HeaderInfo> header_infos(nfiles);
-
-    for (int i = 0; i < nfiles; ++i) {
-        bcf_hdr_t *hdr = sr->readers[i].header;
-        int n_samples = bcf_hdr_nsamples(hdr);
-        header_infos[i].number_of_samples = n_samples;
-
-        for (int j = 0; j < n_samples; ++j) {
-            const char *sample_name = hdr->samples[j];
-            header_infos[i].sample_names.push_back(sample_name);
-        }
-
-        auto positions = cache_filter_positions(hdr);
-        if (positions.map_qual_idx < 0) {
-            std::cerr << "WARN: 'map_qual' filter not found in header of file "
-                      << sr->readers[i].fname << std::endl;
-        }
-        if (positions.orientation_idx < 0) {
-            std::cerr
-                << "WARN: 'orientation' filter not found in header of file "
-                << sr->readers[i].fname << std::endl;
-        }
-        if (positions.strand_bias_idx < 0) {
-            std::cerr
-                << "WARN: 'strand_bias' filter not found in header of file "
-                << sr->readers[i].fname << std::endl;
-        }
-        header_infos[i].filter_positions = positions;
-    }
-    return header_infos;
-}
-
-/*
-  HtsBuffer
-  --
-    A wrapper around an array of integers.
-    Used to store filter IDs for filtering VCF records
-
-  Notes:
-  Because HTSlib allocates this buffer, for memory safety all copy operations
-  are deleted.
- */
-class HtsBuffer {
-  private:
-    int32_t *data = nullptr;
-    int capacity = 0;
-    int size = 0;
-
-  public:
-    HtsBuffer() = default;
-    HtsBuffer(const HtsBuffer &) = delete; // Disable copy constructor
-    HtsBuffer &operator=(const HtsBuffer &) = delete; // Disable copy assignment
-
-    HtsBuffer(HtsBuffer &&other) noexcept
-        : data(other.data), capacity(other.capacity), size(other.size) {
-        other.data = nullptr;
-        other.capacity = 0;
-        other.size = 0;
-    }
-
-    HtsBuffer &operator=(HtsBuffer &&other) noexcept {
-        if (this != &other) {
-            if (data) {
-                free(data);
-            }
-            data = other.data;
-            capacity = other.capacity;
-            size = other.size;
-            other.data = nullptr;
-            other.capacity = 0;
-            other.size = 0;
-        }
-        return *this;
-    }
-
-    ~HtsBuffer() { free(data); }
-
-    int fetch(bcf_hdr_t *header, bcf1_t *rec) {
-        int ret = bcf_get_format_int32(header, rec, "AD", &data, &capacity);
-        if (ret < 0) {
-            std::cerr << "WARN: Failed to get FORMAT/AD for record at position "
-                      << rec->pos + 1 << std::endl;
-            return -1; // Return -1 on failure
-        }
-        size = ret;  // Store the number of AD values fetched
-        return size; // Return the number of AD values fetched
-    }
-
-    int get_size() const { return size; }
-    int get_capacity() const { return capacity; }
-
-    int32_t &operator[](int index) {
-        if (index >= size || index < 0) {
-            throw std::out_of_range("HtsBuffer[]: Index out of bounds");
-        }
-        return data[index];
-    }
-
-    const int32_t &operator[](int index) const {
-        if (index >= size || index < 0) {
-            throw std::out_of_range("HtsBuffer[]: Index out of bounds");
-        }
-        return data[index];
-    }
-};
-
-/*
-  get_alt_allele_depth
-  --
-    Extracts the Allele Read Depth information into an HtsBuffer
-
-    header: pointer to the htslib VCF/BCF header struct
-    reci: pointer the current record being queried
-    header_info: summary info about the VCF file (constant reference)
-    ad_buffer: HtsBuffer which will be modified to store the ALT allele depth
-    (mutable reference)
-
-    returns: The ALT allele depth value as an int32
- */
-int32_t get_alt_allele_depth(bcf_hdr_t *header, bcf1_t *reci,
-                             const HeaderInfo &header_info,
-                             HtsBuffer &ad_buffer) {
-
-    // Extract the Allele Depth (AD) values - populates an array of int values
-    // for each allele in each sample
-    int ret = ad_buffer.fetch(header, reci);
-
-    if (ret < 0) {
-        std::cerr << "WARN: Failed to get FORMAT/AD" << std::endl;
-        return bcf_int32_missing; // Return missing value if AD extraction fails
-    }
-
-    // Sanity check of the data extraction
-    int nsamples = header_info.number_of_samples;
-    if (ret != nsamples * reci->n_allele) { // Expected number of AD values is
-                                            // // n_samples * n_allele
-        std::cerr << "WARN: Number of AD values (" << ret
-                  << ") does not match expected (" << nsamples * reci->n_allele
-                  << ")" << std::endl;
-        return bcf_int32_missing; // Return missing value if AD extraction fails
-    }
-
-    // Indexing into the AD array to get the last sample's ALT allele depth
-    int target_allele = 1;            // Want the ALT allele of a biallelic site
-    int target_sample = nsamples - 1; // Want the last sample
-    int index = target_sample * reci->n_allele + target_allele;
-
-    if (index < 0 || index > ret - 1) {
-        std::cerr << "WARN: Expected index (" << index
-                  << ") is out of bounds for AD values array of size " << ret
-                  << std::endl;
-        return bcf_int32_missing; // Return missing value if index is out of
-                                  // bounds
-    }
-
-    if (index != ret - 1) {
-        std::cerr << "WARN: Expected index (" << index
-                  << ") does not match the last index (" << ret - 1
-                  << ") for AD values array of size " << ret << std::endl;
-        return bcf_int32_missing; // Return missing value if index does not
-                                  // match last index
-    }
-
-    return ad_buffer[index];
-}
+#include "htslib_util.hpp"
+#include "input.hpp"
 
 struct Config {
     std::string whitelist_vcf;
@@ -327,12 +106,6 @@ std::string hts_write_mode(const std::string &format) {
         throw std::invalid_argument("Invalid output format: " + format);
     }
 }
-
-struct ReaderLayout {
-    int n_samples = 0;
-    std::optional<int> whitelist;
-    std::optional<int> blacklist;
-};
 
 enum FailReason : unsigned {
     REASON_MISSING = 1u << 0,
@@ -539,31 +312,6 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
     return counts;
 }
 
-/*
-  Validate input - check for a given site that the samples are all biallelic
- */
-bool all_biallelic(bcf_srs_t *sr, const ReaderLayout &layout) {
-    // Input validation step
-    for (int i = 0; i < layout.n_samples; ++i) {
-        if (!bcf_sr_has_line(sr, i)) {
-            continue;
-        }
-        bcf1_t *r = bcf_sr_get_line(sr, i);
-        // Assuming the input files are biallelic, so exit with an error
-        // the are more than just a single REF and ALT allele
-        if (r->n_allele > 2) {
-            std::cerr << "FATAL ERROR: record in file " << sr->readers[i].fname
-                      << " has more than 2 alleles." << std::endl;
-            auto hdr = bcf_sr_get_header(sr, i);
-            auto chrom = bcf_hdr_id2name(hdr, r->rid);
-            std::cerr << chrom << ":" << r->pos + 1 << " has " << r->n_allele
-                      << " alleles." << std::endl;
-            return false;
-        }
-    }
-    return true;
-}
-
 struct OutputInfo {
     const char *id;
     const char *description;
@@ -722,8 +470,7 @@ int main(int argc, char **argv) {
     }
 
     // Initialize the synced BCF reader
-    std::unique_ptr<bcf_srs_t, decltype(&bcf_sr_destroy)> sr(bcf_sr_init(),
-                                                             bcf_sr_destroy);
+    SrsPtr sr(bcf_sr_init(), bcf_sr_destroy);
     bcf_sr_set_opt(sr.get(), BCF_SR_REQUIRE_IDX);
     bcf_sr_set_opt(sr.get(), BCF_SR_PAIR_LOGIC, BCF_SR_PAIR_EXACT);
 
@@ -834,7 +581,7 @@ int main(int argc, char **argv) {
     // on the config
     const std::string output_mode =
         hts_write_mode(config.format); // e.g., "wz" for compressed VCF
-    std::unique_ptr<htsFile, decltype(&hts_close)> out_vcf(
+    HtsFilePtr out_vcf(
         hts_open(config.pass_output_vcf.c_str(), output_mode.c_str()),
         hts_close);
 
@@ -850,7 +597,7 @@ int main(int argc, char **argv) {
 
     // Set up an output VCF for failing variants if specified, with the file
     // format specified in the config
-    std::unique_ptr<htsFile, decltype(&hts_close)> fail_vcf(nullptr, hts_close);
+    HtsFilePtr fail_vcf(nullptr, hts_close);
     const bool write_fail_vcf = !config.fail_output_vcf.empty();
     if (write_fail_vcf) {
         fail_vcf.reset(
@@ -868,8 +615,7 @@ int main(int argc, char **argv) {
 
     HtsBuffer ad_buffer; // Buffer to hold AD values
 
-    std::unique_ptr<bcf1_t, decltype(&bcf_destroy)> out_rec(bcf_init(),
-                                                            bcf_destroy);
+    RecPtr out_rec(bcf_init(), bcf_destroy);
 
     // LOOP OVER RECORDS
     while (bcf_sr_next_line(sr.get())) {

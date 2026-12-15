@@ -85,7 +85,7 @@ set_target_properties(htslib::htslib PROPERTIES
 )
 add_dependencies(htslib::htslib htslib)
 
-add_executable(mutect_filter main.cpp)
+add_executable(mutect_filter main.cpp input.cpp)
 target_include_directories(mutect_filter SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/CLI11")
 target_link_libraries(mutect_filter PRIVATE htslib::htslib)
 target_compile_definitions(mutect_filter PRIVATE $<$<CONFIG:Debug,RelWithDebInfo>:DEBUG_BUILD>)
