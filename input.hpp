@@ -9,8 +9,8 @@
 
 struct ReaderLayout {
     int n_samples = 0;
-    std::optional<int> whitelist;
-    std::optional<int> blacklist;
+    std::optional<int> whitelist = std::nullopt;
+    std::optional<int> blacklist = std::nullopt;
 };
 
 struct FilterPositions {
