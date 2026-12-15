@@ -572,7 +572,8 @@ struct OutputInfo {
 
 constexpr OutputInfo OUTPUT_INFO[] = {
     {"considered",
-     "Number of samples whose ALT read depth was above the minimum threshold",
+     "Number of samples whose ALT read depth was at least the minimum "
+     "threshold",
      &SiteCounts::considered},
     {"map_qual_count",
      "Number of considered samples carrying Mutect2's map_qual filter",
@@ -895,7 +896,7 @@ int main(int argc, char **argv) {
                             : layout.whitelist.value_or(-1);
         if (rep_index < 0 || !bcf_sr_has_line(sr.get(), rep_index)) {
             std::cerr << "Error: No representative record found for position "
-                      << bcf_sr_get_line(sr.get(), 0)->pos + 1 << std::endl;
+                      << result.counts.position << std::endl;
             return 1;
         }
 
