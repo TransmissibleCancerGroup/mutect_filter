@@ -1,4 +1,5 @@
 #pragma once
+#include "errors.hpp"
 #include "site.hpp"
 #include <array>
 #include <cstring>
@@ -54,11 +55,12 @@ constexpr size_t N_OUTPUT_INFO = std::size(OUTPUT_INFO);
 
 std::optional<OutputFilterIds> cache_output_filter_ids(bcf_hdr_t *hdr);
 
-int set_filters(bcf_hdr_t *out_hdr, bcf1_t *out_rec, const SiteResult &result,
-                const OutputFilterIds &out_ids);
+[[nodiscard]] Result<> set_filters(bcf_hdr_t *out_hdr, bcf1_t *out_rec,
+                                   const SiteResult &result,
+                                   const OutputFilterIds &out_ids);
 
-int set_output_info(bcf_hdr_t *out_hdr, bcf1_t *out_rec,
-                    const SiteCounts &counts);
+[[nodiscard]] Result<> set_output_info(bcf_hdr_t *out_hdr, bcf1_t *out_rec,
+                                       const SiteCounts &counts);
 
 bool append_header_lines(bcf_hdr_t *out_hdr,
                          const std::vector<std::string> &lines);

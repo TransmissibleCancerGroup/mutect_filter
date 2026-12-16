@@ -249,11 +249,19 @@ int main(int argc, char **argv) {
             return 1;
         }
 
-        if (set_filters(out_hdr.get(), out_rec.get(), result, *out_ids) != 0) {
+        Result<> filter_set_result =
+            set_filters(out_hdr.get(), out_rec.get(), result, *out_ids);
+        if (!filter_set_result) {
+            std::cerr << "Error: " << filter_set_result.error().message
+                      << std::endl;
             return 1;
         }
 
-        if (set_output_info(out_hdr.get(), out_rec.get(), counts) != 0) {
+        Result<> info_set_result =
+            set_output_info(out_hdr.get(), out_rec.get(), counts);
+        if (!info_set_result) {
+            std::cerr << "Error: " << info_set_result.error().message
+                      << std::endl;
             return 1;
         }
 
@@ -274,6 +282,7 @@ int main(int argc, char **argv) {
             }
         }
     }
+
     int retval = hts_close(out_vcf.release());
     if (retval < 0) {
         std::cerr << "Error: Failed to close output VCF file with error code "

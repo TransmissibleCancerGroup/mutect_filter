@@ -21,8 +21,10 @@ std::optional<OutputFilterIds> cache_output_filter_ids(bcf_hdr_t *hdr) {
     }
     return filter_ids;
 }
-int set_filters(bcf_hdr_t *out_hdr, bcf1_t *out_rec, const SiteResult &result,
-                const OutputFilterIds &out_ids) {
+
+[[nodiscard]] Result<> set_filters(bcf_hdr_t *out_hdr, bcf1_t *out_rec,
+                                   const SiteResult &result,
+                                   const OutputFilterIds &out_ids) {
     // Add our own filters to the output record
     std::array<int, N_OUTPUT_FILTERS> flt{};
     int n = 0;
@@ -35,27 +37,23 @@ int set_filters(bcf_hdr_t *out_hdr, bcf1_t *out_rec, const SiteResult &result,
         flt[n++] = out_ids.pass;
     }
     if (bcf_update_filter(out_hdr, out_rec, flt.data(), n) < 0) {
-        std::cerr << "Error: Failed to update FILTER for record at position "
-                  << out_rec->pos + 1 << std::endl;
-        return 1;
+        return make_error(ErrorCode::Record, "Failed to update FILTER");
     }
-    return 0;
+    return {};
 }
 
-int set_output_info(bcf_hdr_t *out_hdr, bcf1_t *out_rec,
-                    const SiteCounts &counts) {
+[[nodiscard]] Result<> set_output_info(bcf_hdr_t *out_hdr, bcf1_t *out_rec,
+                                       const SiteCounts &counts) {
 
-    for (size_t k = 0; k < N_OUTPUT_INFO; ++k) {
-        int32_t value = counts.*(OUTPUT_INFO[k].field);
-        if (bcf_update_info_int32(out_hdr, out_rec, OUTPUT_INFO[k].id, &value,
-                                  1) < 0) {
-            std::cerr << "Error: Failed to update INFO field '"
-                      << OUTPUT_INFO[k].id << "' for record at position "
-                      << out_rec->pos + 1 << std::endl;
-            return 1;
+    for (const auto &info : OUTPUT_INFO) {
+        int32_t value = counts.*(info.field);
+        if (bcf_update_info_int32(out_hdr, out_rec, info.id, &value, 1) < 0) {
+            return make_error(ErrorCode::Record,
+                              std::string("Failed to update INFO field '" +
+                                          std::string(info.id) + "'"));
         }
     }
-    return 0;
+    return {};
 }
 
 bool append_header_lines(bcf_hdr_t *out_hdr,
