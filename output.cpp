@@ -60,7 +60,7 @@ Result<> append_header_lines(bcf_hdr_t *out_hdr,
     for (const auto &line : lines) {
         if (bcf_hdr_append(out_hdr, line.c_str()) < 0) {
             return make_error(ErrorCode::Header,
-                              "Failed to append header line: " + line);
+                              "failed to append header line: '" + line + "'");
         }
     }
     return {};
