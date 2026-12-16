@@ -97,7 +97,7 @@ Result<int32_t> get_alt_allele_depth(bcf_hdr_t *header, bcf1_t *reci,
     return ad_buffer[index];
 }
 
-bool all_biallelic(bcf_srs_t *sr, const ReaderLayout &layout) {
+Result<> all_biallelic(bcf_srs_t *sr, const ReaderLayout &layout) {
     // Input validation step
     for (int i = 0; i < layout.n_samples; ++i) {
         if (!bcf_sr_has_line(sr, i)) {
@@ -107,14 +107,48 @@ bool all_biallelic(bcf_srs_t *sr, const ReaderLayout &layout) {
         // Assuming the input files are biallelic, so exit with an error
         // the are more than just a single REF and ALT allele
         if (r->n_allele > 2) {
-            std::cerr << "FATAL ERROR: record in file " << sr->readers[i].fname
-                      << " has more than 2 alleles." << std::endl;
-            auto hdr = bcf_sr_get_header(sr, i);
-            auto chrom = bcf_hdr_id2name(hdr, r->rid);
-            std::cerr << chrom << ":" << r->pos + 1 << " has " << r->n_allele
-                      << " alleles." << std::endl;
-            return false;
+            auto error =
+                Error{ErrorCode::Record, "Record has more than 2 alleles (" +
+                                             std::to_string(r->n_allele) + ")"};
+            error = with_context(error, site_label(sr, i));
+            return make_error(error.code, error.message);
         }
     }
-    return true;
+    return {};
+}
+
+std::string position_label(const bcf_hdr_t *hdr, const bcf1_t *rec) {
+    if (!hdr || !rec) {
+        return "<no record>";
+    }
+    std::string chrom =
+        rec->rid >= 0
+            ? bcf_hdr_id2name(hdr, rec->rid)
+            : std::string("<contig #" + std::to_string(rec->rid) + ">");
+    return chrom + ":" + std::to_string(rec->pos + 1);
+}
+
+std::string site_label(bcf_srs_t *sr, std::optional<int> file_index) {
+    const bool valid_file =
+        file_index && *file_index >= 0 && *file_index < sr->nreaders;
+    int source = -1;
+    if (valid_file && bcf_sr_has_line(sr, *file_index)) {
+        source = *file_index;
+    } else {
+        // Find the first reader that has a line
+        for (int i = 0; i < sr->nreaders; ++i) {
+            if (bcf_sr_has_line(sr, i)) {
+                source = i;
+                break;
+            }
+        }
+    }
+
+    std::string where = source >= 0
+                            ? position_label(bcf_sr_get_header(sr, source),
+                                             bcf_sr_get_line(sr, source))
+                            : "<no site>";
+    return valid_file
+               ? std::string(sr->readers[*file_index].fname) + " " + where
+               : where;
 }

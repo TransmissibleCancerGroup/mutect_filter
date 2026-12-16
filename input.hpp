@@ -79,4 +79,9 @@ get_alt_allele_depth(bcf_hdr_t *header, bcf1_t *reci,
 /*
   Validate input - check for a given site that the samples are all biallelic
  */
-bool all_biallelic(bcf_srs_t *sr, const ReaderLayout &layout);
+[[nodiscard]] Result<> all_biallelic(bcf_srs_t *sr, const ReaderLayout &layout);
+
+std::string position_label(const bcf_hdr_t *hdr, const bcf1_t *rec);
+
+std::string site_label(bcf_srs_t *sr,
+                       std::optional<int> file_index = std::nullopt);

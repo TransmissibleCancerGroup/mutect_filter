@@ -36,5 +36,3 @@ SiteResult decide_pass_fail(const SiteCounts &counts, const Config &config);
 SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                             const std::vector<HeaderInfo> &header_infos,
                             const Config &config, HtsBuffer &ad_buffer);
-
-std::string site_label(bcf_srs_t *sr, int file_index, const SiteCounts &counts);

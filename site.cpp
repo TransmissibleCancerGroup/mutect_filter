@@ -24,12 +24,15 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
         auto ad = get_alt_allele_depth(sr->readers[i].header, reci,
                                        header_infos[i], ad_buffer);
         if (!ad) {
-            warn(with_context(ad.error(), site_label(sr, i, counts)));
+            warn(with_context(ad.error(), site_label(sr, i)));
+            continue; // Skip this sample if we can't get the AD value
         }
         if (*ad == bcf_int32_missing) {
-            std::cerr << "WARN: ALT allele depth fetch returned successfully "
-                         "with a result of bcf_int32_missing"
-                      << std::endl;
+            warn(with_context(
+                Error{ErrorCode::Record, "Missing AD value for sample " +
+                                             header_infos[i].sample_names[0]},
+                site_label(sr, i)));
+            continue; // Skip this sample if the AD value is missing
         }
 
         if (*ad >= config.minimum_depth) {
@@ -53,7 +56,6 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
             }
         }
     }
-
     return counts;
 }
 
@@ -81,18 +83,4 @@ SiteResult decide_pass_fail(const SiteCounts &counts, const Config &config) {
         result.fail_reasons |= REASON_STRAND_BIAS;
     }
     return result;
-}
-
-std::string site_label(bcf_srs_t *sr, int file_index,
-                       const SiteCounts &counts) {
-    if (file_index < 0 || file_index >= sr->nreaders) {
-        return "Invalid file index";
-    }
-    std::string label = sr->readers[file_index].fname;
-
-    bcf_hdr_t *hdr = sr->readers[file_index].header;
-    const char *chrom =
-        bcf_hdr_id2name(hdr, bcf_sr_get_line(sr, file_index)->rid);
-    label += ": " + std::string(chrom) + ":" + std::to_string(counts.position);
-    return label;
 }
