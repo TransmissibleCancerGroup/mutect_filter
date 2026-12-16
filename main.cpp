@@ -7,20 +7,16 @@
 #include <vector>
 
 #include "config.hpp"
+#include "errors.hpp"
 #include "htslib_util.hpp"
 #include "input.hpp"
 #include "output.hpp"
 #include "site.hpp"
 
-int main(int argc, char **argv) {
-    Config config;
-    try {
-        config = parse_args(argc, argv);
-    } catch (const std::exception &e) {
-        std::cerr << "Error parsing command line arguments: " << e.what()
-                  << std::endl;
-        return 1;
-    }
+[[nodiscard]] static Result<> run(const Config &config,
+                                  const std::string command_line) {
+    auto report_command_line = "##mutect_filterCommandLine=" + command_line;
+    report_command_line += ("; Date=" + current_time_string());
 
     // Process the VCF files into a list, including the whitelist and
     // blacklist
@@ -44,25 +40,25 @@ int main(int argc, char **argv) {
 
     for (const auto &filename : filenames) {
         if (!bcf_sr_add_reader(sr.get(), filename.c_str())) {
-            std::cerr << "Failed to open VCF file: " << filename << ": "
-                      << bcf_sr_strerror(sr->errnum) << std::endl;
-            return 1;
+            return make_error(ErrorCode::IO,
+                              "Failed to open VCF file: " + filename + ": " +
+                                  bcf_sr_strerror(sr->errnum));
         }
     }
 
     // Make a combined header for the output.
     HdrPtr merged(bcf_hdr_dup(bcf_sr_get_header(sr.get(), 0)), bcf_hdr_destroy);
     if (!merged) {
-        std::cerr << "Failed to duplicate header from first input VCF "
-                  << filenames[0] << " for output VCF" << std::endl;
-        return 1;
+        return make_error(ErrorCode::Header,
+                          "Failed to duplicate header from first input VCF " +
+                              filenames[0] + " for output VCF");
     }
 
     for (int i = 1; i < layout.n_samples; ++i) {
         if (!bcf_hdr_merge(merged.get(), bcf_sr_get_header(sr.get(), i))) {
-            std::cerr << "Failed to merge header from input VCF "
-                      << filenames[i] << " for output VCF" << std::endl;
-            return 1;
+            return make_error(ErrorCode::Header,
+                              "Failed to merge header from input VCF " +
+                                  filenames[i] + " for output VCF");
         }
     }
 
@@ -70,18 +66,19 @@ int main(int argc, char **argv) {
     if (layout.whitelist) {
         if (!bcf_hdr_merge(merged.get(),
                            bcf_sr_get_header(sr.get(), *layout.whitelist))) {
-            std::cerr << "Failed to merge header from whitelist VCF "
-                      << filenames[*layout.whitelist] << " for output VCF"
-                      << std::endl;
-            return 1;
+            return make_error(ErrorCode::Header,
+                              "Failed to merge header from whitelist VCF " +
+                                  filenames[*layout.whitelist] +
+                                  " for output VCF");
         }
     }
 
     // Sites only; drop samples, INFO and FORMAT
     auto out_hdr_r = build_sites_header(merged.get());
     if (!out_hdr_r) {
-        report(with_context(out_hdr_r.error(), "building sites-only header"));
-        return 1;
+        auto error =
+            with_context(out_hdr_r.error(), "building sites-only header");
+        return make_error(error.code, error.message);
     }
     HdrPtr out_hdr = std::move(*out_hdr_r);
 
@@ -111,14 +108,7 @@ int main(int argc, char **argv) {
     header_lines.push_back("##mutect_filterVersion=" +
                            std::string(MUTECT_FILTER_VERSION));
 
-    auto command_line = "##mutect_filterCommandLine=" + std::string(argv[0]);
-    for (int i = 1; i < argc; ++i) {
-        command_line += " " + std::string(argv[i]);
-    }
-
-    command_line += ("; Date=" + current_time_string());
-
-    header_lines.push_back(command_line);
+    header_lines.push_back(report_command_line);
 
     std::string param_line = "##mutect_filterParameters=";
     param_line += "minimum_depth=" + std::to_string(config.minimum_depth);
@@ -132,29 +122,27 @@ int main(int argc, char **argv) {
     header_lines.push_back(param_line);
 
     if (auto r = append_header_lines(out_hdr.get(), header_lines); !r) {
-        report(r.error());
-        return 1;
+        return make_error(r.error().code, r.error().message);
     }
 
     if (bcf_hdr_sync(out_hdr.get()) < 0) {
-        std::cerr << "Failed to sync output header" << std::endl;
-        return 1;
+        return make_error(ErrorCode::Header, "Failed to sync output header");
     }
 
     // Get the FILTER field indices
     auto out_ids = cache_output_filter_ids(out_hdr.get());
     if (!out_ids) {
-        report(
-            with_context(out_ids.error(), "Failed to cache output filter IDs"));
-        return 1;
+        auto error =
+            with_context(out_ids.error(), "Failed to cache output filter IDs");
+        return make_error(error.code, error.message);
     }
 
     // Set up an output VCF to write to either a file or stdout, depending
     // on the config
     auto write_mode = hts_write_mode(config.format);
     if (!write_mode) {
-        report(write_mode.error());
-        return 1;
+        auto error = write_mode.error();
+        return make_error(error.code, error.message);
     }
     // e.g., "wz" for compressed VCF
     const std::string output_mode = *write_mode;
@@ -164,13 +152,11 @@ int main(int argc, char **argv) {
         hts_close);
 
     if (!out_vcf) {
-        std::cerr << "Failed to open output VCF file." << std::endl;
-        return 1;
+        return make_error(ErrorCode::IO, "Failed to open output VCF file.");
     }
 
     if (bcf_hdr_write(out_vcf.get(), out_hdr.get()) < 0) {
-        std::cerr << "Error: Failed to write VCF header.\n";
-        return 1;
+        return make_error(ErrorCode::IO, "Failed to write VCF header.");
     }
 
     // Set up an output VCF for failing variants if specified, with the file
@@ -181,8 +167,8 @@ int main(int argc, char **argv) {
         fail_vcf.reset(
             hts_open(config.fail_output_vcf.c_str(), output_mode.c_str()));
         if (!fail_vcf || bcf_hdr_write(fail_vcf.get(), out_hdr.get()) < 0) {
-            std::cerr << "Error: Failed to write failing VCF header.\n";
-            return 1;
+            return make_error(ErrorCode::IO,
+                              "Failed to open or write failing VCF file.");
         }
     }
 
@@ -198,8 +184,8 @@ int main(int argc, char **argv) {
     // LOOP OVER RECORDS
     while (bcf_sr_next_line(sr.get())) {
         // Check all samples are biallelic, otherwise exit with an error
-        if (!all_biallelic(sr.get(), layout)) {
-            return 1;
+        if (auto r = all_biallelic(sr.get(), layout); !r) {
+            return make_error(r.error().code, r.error().message);
         }
 
         if (layout.whitelist && !bcf_sr_has_line(sr.get(), *layout.whitelist)) {
@@ -219,9 +205,9 @@ int main(int argc, char **argv) {
                             ? result.counts.sample_index
                             : layout.whitelist.value_or(-1);
         if (rep_index < 0 || !bcf_sr_has_line(sr.get(), rep_index)) {
-            std::cerr << "Error: No representative record found for position "
-                      << result.counts.position << std::endl;
-            return 1;
+            return make_error(ErrorCode::Record,
+                              "No representative record found for site " +
+                                  site_label(sr.get()));
         }
 
         bcf1_t *src = bcf_sr_get_line(sr.get(), rep_index);
@@ -235,9 +221,10 @@ int main(int argc, char **argv) {
         out_rec->rid =
             bcf_hdr_name2id(out_hdr.get(), bcf_hdr_id2name(rep_hdr, src->rid));
         if (out_rec->rid < 0) {
-            std::cerr << "Error: Contig " << bcf_hdr_id2name(rep_hdr, src->rid)
-                      << " not found in output header." << std::endl;
-            return 1;
+            return make_error(
+                ErrorCode::Record,
+                "Contig " + std::string(bcf_hdr_id2name(rep_hdr, src->rid)) +
+                    " not found in output header.");
         }
         out_rec->pos = src->pos;
         bcf_float_set_missing(out_rec->qual);
@@ -245,50 +232,51 @@ int main(int argc, char **argv) {
         // Update the ID with a check for success. d.id is a char* for the
         // ID field.
         if (bcf_update_id(out_hdr.get(), out_rec.get(), src->d.id) < 0) {
-            std::cerr << "Error: Failed to update ID for record at position "
-                      << out_rec->pos + 1 << std::endl;
-            return 1;
+            auto error = with_context(
+                Error{ErrorCode::Record, "Failed to update ID for record."},
+                site_label(sr.get(), rep_index));
+            return make_error(error.code, error.message);
         }
 
         // Update the alleles and check for success.
         if (bcf_update_alleles(out_hdr.get(), out_rec.get(),
                                const_cast<const char **>(src->d.allele),
                                src->n_allele) < 0) {
-            std::cerr << "Error: Failed to update alleles for record at "
-                      << out_rec->pos + 1 << std::endl;
-            return 1;
+            auto error =
+                with_context(Error{ErrorCode::Record,
+                                   "Failed to update alleles for record."},
+                             site_label(sr.get(), rep_index));
+            return make_error(error.code, error.message);
         }
 
         // Set the FILTER field for the output record
         if (auto r =
                 set_filters(out_hdr.get(), out_rec.get(), result, *out_ids);
             !r) {
-            report(with_context(
-                r.error(), "Position " + std::to_string(out_rec->pos + 1)));
-            return 1;
+            auto error =
+                with_context(r.error(), site_label(sr.get(), rep_index));
+            return make_error(error.code, error.message);
         }
 
         // Set the INFO fields for the output record
         if (auto r = set_output_info(out_hdr.get(), out_rec.get(), counts);
             !r) {
-            report(with_context(
-                r.error(), "Position " + std::to_string(out_rec->pos + 1)));
-            return 1;
+            auto error =
+                with_context(r.error(), site_label(sr.get(), rep_index));
+            return make_error(error.code, error.message);
         }
 
         if (result.pass()) {
             // Write out_rec to output
             if (bcf_write(out_vcf.get(), out_hdr.get(), out_rec.get()) < 0) {
-                std::cerr << "Error: Failed to write VCF record.\n";
-                return 1;
+                return make_error(ErrorCode::IO, "Failed to write VCF record.");
             }
         } else {
             if (write_fail_vcf) {
                 if (bcf_write(fail_vcf.get(), out_hdr.get(), out_rec.get()) <
                     0) {
-                    std::cerr << "Error: Failed to write failing VCF "
-                                 "record.\n";
-                    return 1;
+                    return make_error(ErrorCode::IO,
+                                      "Failed to write failing VCF record.");
                 }
             }
         }
@@ -296,18 +284,43 @@ int main(int argc, char **argv) {
 
     int retval = hts_close(out_vcf.release());
     if (retval < 0) {
-        std::cerr << "Error: Failed to close output VCF file with error code "
-                  << retval << std::endl;
-        return 1;
+        return make_error(ErrorCode::IO,
+                          "Failed to close output VCF file with error code " +
+                              std::to_string(retval));
     }
     if (write_fail_vcf) {
         int retval = hts_close(fail_vcf.release());
         if (retval < 0) {
-            std::cerr << "Error: Failed to close failing VCF file with "
-                         "error code "
-                      << retval << std::endl;
-            return 1;
+            return make_error(
+                ErrorCode::IO,
+                "Failed to close failing VCF file with error code " +
+                    std::to_string(retval));
         }
     }
+    return {};
+}
+
+int main(int argc, char **argv) {
+    Config config;
+    try {
+        config = parse_args(argc, argv);
+    } catch (const std::exception &e) {
+        std::cerr << "Error parsing command line arguments: " << e.what()
+                  << std::endl;
+        return 1;
+    }
+
+    auto command_line = std::string(argv[0]);
+    for (int i = 1; i < argc; ++i) {
+        command_line += " " + std::string(argv[i]);
+    }
+
+    auto result = run(config, command_line);
+
+    if (!result) {
+        report(result.error());
+        return 1;
+    }
+
     return 0;
 }
