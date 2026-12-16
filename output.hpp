@@ -53,7 +53,7 @@ inline constexpr OutputInfo OUTPUT_INFO[] = {
      &SiteCounts::strand_bias_count}};
 constexpr size_t N_OUTPUT_INFO = std::size(OUTPUT_INFO);
 
-std::optional<OutputFilterIds> cache_output_filter_ids(bcf_hdr_t *hdr);
+[[nodiscard]] Result<OutputFilterIds> cache_output_filter_ids(bcf_hdr_t *hdr);
 
 [[nodiscard]] Result<> set_filters(bcf_hdr_t *out_hdr, bcf1_t *out_rec,
                                    const SiteResult &result,
@@ -62,8 +62,8 @@ std::optional<OutputFilterIds> cache_output_filter_ids(bcf_hdr_t *hdr);
 [[nodiscard]] Result<> set_output_info(bcf_hdr_t *out_hdr, bcf1_t *out_rec,
                                        const SiteCounts &counts);
 
-bool append_header_lines(bcf_hdr_t *out_hdr,
-                         const std::vector<std::string> &lines);
+[[nodiscard]] Result<>
+append_header_lines(bcf_hdr_t *out_hdr, const std::vector<std::string> &lines);
 
 std::string current_time_string();
 

@@ -4,27 +4,27 @@
 #include <iomanip>
 #include <sstream>
 
-std::optional<OutputFilterIds> cache_output_filter_ids(bcf_hdr_t *hdr) {
+Result<OutputFilterIds> cache_output_filter_ids(bcf_hdr_t *hdr) {
     OutputFilterIds filter_ids;
     filter_ids.pass = find_filter_id(hdr, "PASS");
     if (filter_ids.pass < 0) {
-        std::cerr << "PASS filter not found in output header." << std::endl;
-        return std::nullopt;
+        return make_error(ErrorCode::Header,
+                          "PASS filter not found in output header");
     }
     for (size_t i = 0; i < N_OUTPUT_FILTERS; ++i) {
         filter_ids.ids[i] = find_filter_id(hdr, OUTPUT_FILTERS[i].id);
         if (filter_ids.ids[i] < 0) {
-            std::cerr << "Output filter '" << std::string(OUTPUT_FILTERS[i].id)
-                      << "' not found in output header." << std::endl;
-            return std::nullopt;
+            return make_error(ErrorCode::Header,
+                              "Output filter '" +
+                                  std::string(OUTPUT_FILTERS[i].id) +
+                                  "' not found in output header");
         }
     }
     return filter_ids;
 }
 
-[[nodiscard]] Result<> set_filters(bcf_hdr_t *out_hdr, bcf1_t *out_rec,
-                                   const SiteResult &result,
-                                   const OutputFilterIds &out_ids) {
+Result<> set_filters(bcf_hdr_t *out_hdr, bcf1_t *out_rec,
+                     const SiteResult &result, const OutputFilterIds &out_ids) {
     // Add our own filters to the output record
     std::array<int, N_OUTPUT_FILTERS> flt{};
     int n = 0;
@@ -42,29 +42,28 @@ std::optional<OutputFilterIds> cache_output_filter_ids(bcf_hdr_t *hdr) {
     return {};
 }
 
-[[nodiscard]] Result<> set_output_info(bcf_hdr_t *out_hdr, bcf1_t *out_rec,
-                                       const SiteCounts &counts) {
-
+Result<> set_output_info(bcf_hdr_t *out_hdr, bcf1_t *out_rec,
+                         const SiteCounts &counts) {
     for (const auto &info : OUTPUT_INFO) {
         int32_t value = counts.*(info.field);
         if (bcf_update_info_int32(out_hdr, out_rec, info.id, &value, 1) < 0) {
             return make_error(ErrorCode::Record,
-                              std::string("Failed to update INFO field '" +
-                                          std::string(info.id) + "'"));
+                              "Failed to update INFO field '" +
+                                  std::string(info.id) + "'");
         }
     }
     return {};
 }
 
-bool append_header_lines(bcf_hdr_t *out_hdr,
-                         const std::vector<std::string> &lines) {
+Result<> append_header_lines(bcf_hdr_t *out_hdr,
+                             const std::vector<std::string> &lines) {
     for (const auto &line : lines) {
         if (bcf_hdr_append(out_hdr, line.c_str()) < 0) {
-            std::cerr << "Failed to append header line: " << line << std::endl;
-            return false;
+            return make_error(ErrorCode::Header,
+                              "Failed to append header line: " + line);
         }
     }
-    return true;
+    return {};
 }
 
 std::string current_time_string() {

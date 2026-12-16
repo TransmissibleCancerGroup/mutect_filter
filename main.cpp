@@ -129,7 +129,8 @@ int main(int argc, char **argv) {
 
     header_lines.push_back(param_line);
 
-    if (!append_header_lines(out_hdr.get(), header_lines)) {
+    if (auto r = append_header_lines(out_hdr.get(), header_lines); !r) {
+        report(r.error());
         return 1;
     }
 
@@ -141,7 +142,8 @@ int main(int argc, char **argv) {
     // Get the FILTER field indices
     auto out_ids = cache_output_filter_ids(out_hdr.get());
     if (!out_ids) {
-        std::cerr << "Failed to cache output filter IDs" << std::endl;
+        report(
+            with_context(out_ids.error(), "Failed to cache output filter IDs"));
         return 1;
     }
 
@@ -249,19 +251,20 @@ int main(int argc, char **argv) {
             return 1;
         }
 
-        Result<> filter_set_result =
-            set_filters(out_hdr.get(), out_rec.get(), result, *out_ids);
-        if (!filter_set_result) {
-            std::cerr << "Error: " << filter_set_result.error().message
-                      << std::endl;
+        // Set the FILTER field for the output record
+        if (auto r =
+                set_filters(out_hdr.get(), out_rec.get(), result, *out_ids);
+            !r) {
+            report(with_context(
+                r.error(), "Position " + std::to_string(out_rec->pos + 1)));
             return 1;
         }
 
-        Result<> info_set_result =
-            set_output_info(out_hdr.get(), out_rec.get(), counts);
-        if (!info_set_result) {
-            std::cerr << "Error: " << info_set_result.error().message
-                      << std::endl;
+        // Set the INFO fields for the output record
+        if (auto r = set_output_info(out_hdr.get(), out_rec.get(), counts);
+            !r) {
+            report(with_context(
+                r.error(), "Position " + std::to_string(out_rec->pos + 1)));
             return 1;
         }
 
