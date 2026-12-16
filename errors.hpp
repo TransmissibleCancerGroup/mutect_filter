@@ -25,3 +25,7 @@ inline Error with_context(Error e, const std::string &context) {
 inline void report(const Error &e) {
     std::cerr << "ERROR: " << e.message << std::endl;
 }
+
+inline void warn(const Error &e) {
+    std::cerr << "WARN: " << e.message << std::endl;
+}

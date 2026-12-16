@@ -65,7 +65,7 @@ Config parse_args(int argc, char **argv) {
     return config;
 }
 
-std::string hts_write_mode(const std::string &format) {
+Result<std::string> hts_write_mode(const std::string &format) {
     switch (format[0]) {
     case 'u':
         return "wbu"; // uncompressed BCF
@@ -76,6 +76,8 @@ std::string hts_write_mode(const std::string &format) {
     case 'z':
         return "wz"; // compressed VCF
     default:
-        throw std::invalid_argument("Invalid output format: " + format);
+        // Should be prevented by CLI parser anyway...
+        return make_error(ErrorCode::Internal,
+                          "Invalid output format: " + format);
     }
 }

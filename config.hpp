@@ -1,4 +1,5 @@
 #pragma once
+#include "errors.hpp"
 #include <string>
 #include <vector>
 
@@ -17,4 +18,4 @@ struct Config {
 
 Config parse_args(int argc, char **argv);
 
-std::string hts_write_mode(const std::string &format);
+[[nodiscard]] Result<std::string> hts_write_mode(const std::string &format);

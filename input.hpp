@@ -1,5 +1,6 @@
 #pragma once
 
+#include "errors.hpp"
 #include "htslib_util.hpp"
 #include <htslib/hts.h>
 #include <htslib/vcf.h>
@@ -69,11 +70,11 @@ std::vector<HeaderInfo> process_headers(bcf_srs_t *sr, const int nfiles);
     ad_buffer: HtsBuffer which will be modified to store the ALT allele depth
     (mutable reference)
 
-    returns: The ALT allele depth value as an int32
+    returns: the ALT allele depth value as an int32, or an error
  */
-int32_t get_alt_allele_depth(bcf_hdr_t *header, bcf1_t *reci,
-                             const HeaderInfo &header_info,
-                             HtsBuffer &ad_buffer);
+[[nodiscard]] Result<int32_t>
+get_alt_allele_depth(bcf_hdr_t *header, bcf1_t *reci,
+                     const HeaderInfo &header_info, HtsBuffer &ad_buffer);
 
 /*
   Validate input - check for a given site that the samples are all biallelic

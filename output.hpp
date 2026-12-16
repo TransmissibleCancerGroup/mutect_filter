@@ -67,4 +67,4 @@ append_header_lines(bcf_hdr_t *out_hdr, const std::vector<std::string> &lines);
 
 std::string current_time_string();
 
-HdrPtr build_sites_header(const bcf_hdr_t *src);
+[[nodiscard]] Result<HdrPtr> build_sites_header(const bcf_hdr_t *src);

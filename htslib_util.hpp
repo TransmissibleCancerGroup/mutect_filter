@@ -62,9 +62,7 @@ class HtsBuffer {
     int fetch(bcf_hdr_t *header, bcf1_t *rec) {
         int ret = bcf_get_format_int32(header, rec, "AD", &data, &capacity);
         if (ret < 0) {
-            std::cerr << "WARN: Failed to get FORMAT/AD for record at position "
-                      << rec->pos + 1 << std::endl;
-            return -1; // Return -1 on failure
+            return ret;
         }
         size = ret;  // Store the number of AD values fetched
         return size; // Return the number of AD values fetched

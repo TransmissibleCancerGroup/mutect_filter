@@ -99,11 +99,12 @@ static bool keep_header_line(const bcf_hrec_t *h) {
     }
 }
 
-HdrPtr build_sites_header(const bcf_hdr_t *src) {
+Result<HdrPtr> build_sites_header(const bcf_hdr_t *src) {
     HdrPtr out(bcf_hdr_init("w"), bcf_hdr_destroy);
     if (!out) {
-        std::cerr << "Failed to initialize output header" << std::endl;
-        return out;
+        // No header created, so nothing to free. Just return an error.
+        return make_error(ErrorCode::Header,
+                          "Failed to initialize output header");
     }
 
     for (int i = 0; i < src->nhrec; ++i) {
@@ -113,16 +114,18 @@ HdrPtr build_sites_header(const bcf_hdr_t *src) {
         }
         bcf_hrec_t *copy = bcf_hrec_dup(h);
         if (!copy) {
-            std::cerr << "Failed to duplicate header line '" << h->key << "'"
-                      << std::endl;
-            return HdrPtr(nullptr, bcf_hdr_destroy);
+            // No copy created, so nothing to free. Just return an error.
+            return make_error(ErrorCode::Header,
+                              "Failed to duplicate header line '" +
+                                  std::string(h->key) + "'");
         }
 
         if (bcf_hdr_add_hrec(out.get(), copy) < 0) {
+            // Failed to add the header line, but the copy still needs to be
+            // freed.
             bcf_hrec_destroy(copy);
-            std::cerr << "Failed to add header line '" << h->key << "'"
-                      << std::endl;
-            return HdrPtr(nullptr, bcf_hdr_destroy);
+            return make_error(ErrorCode::Header, "Failed to add header line '" +
+                                                     std::string(h->key) + "'");
         }
     }
     return out;

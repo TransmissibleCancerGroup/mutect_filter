@@ -47,27 +47,29 @@ std::vector<HeaderInfo> process_headers(bcf_srs_t *sr, const int nfiles) {
     return header_infos;
 }
 
-int32_t get_alt_allele_depth(bcf_hdr_t *header, bcf1_t *reci,
-                             const HeaderInfo &header_info,
-                             HtsBuffer &ad_buffer) {
+Result<int32_t> get_alt_allele_depth(bcf_hdr_t *header, bcf1_t *reci,
+                                     const HeaderInfo &header_info,
+                                     HtsBuffer &ad_buffer) {
 
     // Extract the Allele Depth (AD) values - populates an array of int values
     // for each allele in each sample
     int ret = ad_buffer.fetch(header, reci);
 
     if (ret < 0) {
-        std::cerr << "WARN: Failed to get FORMAT/AD" << std::endl;
-        return bcf_int32_missing; // Return missing value if AD extraction fails
+        return make_error(ErrorCode::Record,
+                          "Failed to get FORMAT/AD (htslib error code: " +
+                              std::to_string(ret) + ")");
     }
 
     // Sanity check of the data extraction
     int nsamples = header_info.number_of_samples;
-    if (ret != nsamples * reci->n_allele) { // Expected number of AD values is
-                                            // // n_samples * n_allele
-        std::cerr << "WARN: Number of AD values (" << ret
-                  << ") does not match expected (" << nsamples * reci->n_allele
-                  << ")" << std::endl;
-        return bcf_int32_missing; // Return missing value if AD extraction fails
+
+    // Expected number of AD values is n_samples * n_allele
+    if (ret != nsamples * reci->n_allele) {
+        return make_error(ErrorCode::Record,
+                          "Number of AD values (" + std::to_string(ret) +
+                              ") does not match expected (" +
+                              std::to_string(nsamples * reci->n_allele) + ")");
     }
 
     // Indexing into the AD array to get the last sample's ALT allele depth
@@ -76,19 +78,20 @@ int32_t get_alt_allele_depth(bcf_hdr_t *header, bcf1_t *reci,
     int index = target_sample * reci->n_allele + target_allele;
 
     if (index < 0 || index > ret - 1) {
-        std::cerr << "WARN: Expected index (" << index
-                  << ") is out of bounds for AD values array of size " << ret
-                  << std::endl;
-        return bcf_int32_missing; // Return missing value if index is out of
-                                  // bounds
+        // Index is out of bounds
+        return make_error(
+            ErrorCode::Record,
+            "Index (" + std::to_string(index) +
+                ") is out of bounds for AD values array of size " +
+                std::to_string(ret));
     }
 
     if (index != ret - 1) {
-        std::cerr << "WARN: Expected index (" << index
-                  << ") does not match the last index (" << ret - 1
-                  << ") for AD values array of size " << ret << std::endl;
-        return bcf_int32_missing; // Return missing value if index does not
-                                  // match last index
+        return make_error(
+            ErrorCode::Record,
+            "Expected index (" + std::to_string(index) +
+                ") does not match the last index (" + std::to_string(ret - 1) +
+                ") for AD values array of size " + std::to_string(ret));
     }
 
     return ad_buffer[index];

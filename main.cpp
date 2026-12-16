@@ -78,10 +78,12 @@ int main(int argc, char **argv) {
     }
 
     // Sites only; drop samples, INFO and FORMAT
-    HdrPtr out_hdr = build_sites_header(merged.get());
-    if (!out_hdr) {
+    auto out_hdr_r = build_sites_header(merged.get());
+    if (!out_hdr_r) {
+        report(with_context(out_hdr_r.error(), "building sites-only header"));
         return 1;
     }
+    HdrPtr out_hdr = std::move(*out_hdr_r);
 
     // Add our own items to the header
     std::vector<std::string> header_lines;
@@ -149,8 +151,14 @@ int main(int argc, char **argv) {
 
     // Set up an output VCF to write to either a file or stdout, depending
     // on the config
-    const std::string output_mode =
-        hts_write_mode(config.format); // e.g., "wz" for compressed VCF
+    auto write_mode = hts_write_mode(config.format);
+    if (!write_mode) {
+        report(write_mode.error());
+        return 1;
+    }
+    // e.g., "wz" for compressed VCF
+    const std::string output_mode = *write_mode;
+
     HtsFilePtr out_vcf(
         hts_open(config.pass_output_vcf.c_str(), output_mode.c_str()),
         hts_close);
