@@ -66,5 +66,8 @@ constexpr size_t N_OUTPUT_INFO = std::size(OUTPUT_INFO);
 append_header_lines(bcf_hdr_t *out_hdr, const std::vector<std::string> &lines);
 
 std::string current_time_string();
+std::string command_line_string(int argc, char **argv);
 
-[[nodiscard]] Result<HdrPtr> build_sites_header(const bcf_hdr_t *src);
+[[nodiscard]] Result<HdrPtr>
+build_output_header(const bcf_hdr_t *merged, const Config &config,
+                    const std::string command_line);

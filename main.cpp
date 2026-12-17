@@ -15,8 +15,6 @@
 
 [[nodiscard]] static Result<> run(const Config &config,
                                   const std::string &command_line) {
-    auto command_line_header = "##mutect_filterCommandLine=" + command_line;
-    command_line_header += ("; Date=" + current_time_string());
 
     auto inputs = open_inputs(config);
     if (!inputs) {
@@ -29,67 +27,17 @@
         return std::unexpected(merged.error());
     }
 
+    auto hdr = build_output_header((*merged).get(), config, command_line);
+    if (!hdr) {
+        return std::unexpected(hdr.error());
+    }
+
     auto sr = std::move((*inputs).sr);
     auto layout = std::move((*inputs).layout);
     auto header_infos = std::move((*inputs).header_infos);
 
-    // Sites only; drop samples, INFO and FORMAT
-    auto out_hdr_r = build_sites_header((*merged).get());
-    if (!out_hdr_r) {
-        return std::unexpected(
-            with_context(out_hdr_r.error(), "building sites-only header"));
-    }
-    HdrPtr out_hdr = std::move(*out_hdr_r);
-
-    // Add our own items to the header
-    std::vector<std::string> header_lines;
-
-    for (const auto &filter : OUTPUT_FILTERS) {
-        auto line = "##FILTER=<ID=" + std::string(filter.id) +
-                    ",Description=\"" + std::string(filter.description) + "\">";
-        header_lines.push_back(line);
-    }
-
-    for (const auto &info : OUTPUT_INFO) {
-        auto line = "##INFO=<ID=" + std::string(info.id) +
-                    ",Number=1,Type=Integer,Description=\"" + info.description +
-                    "\">";
-        header_lines.push_back(line);
-    }
-
-    // Log some details about this program run
-    header_lines.push_back(
-        "##filtering_status=Sites filtered by "
-        "mutect_filter. FILTER is PASS, or lists "
-        "each reason the site failed: missing, low_alt_count or a Mutect2 "
-        "filter carried by more than half of the samples considered.");
-
-    header_lines.push_back("##mutect_filterVersion=" +
-                           std::string(MUTECT_FILTER_VERSION));
-
-    header_lines.push_back(command_line_header);
-
-    std::string param_line = "##mutect_filterParameters=";
-    param_line += "minimum_depth=" + std::to_string(config.minimum_depth);
-    param_line += ";filter_on_map_qual=" +
-                  std::string(config.filter_on_map_qual ? "true" : "false");
-    param_line += ";filter_on_orientation=" +
-                  std::string(config.filter_on_orientation ? "true" : "false");
-    param_line += ";filter_on_strand_bias=" +
-                  std::string(config.filter_on_strand_bias ? "true" : "false");
-
-    header_lines.push_back(param_line);
-
-    if (auto r = append_header_lines(out_hdr.get(), header_lines); !r) {
-        return std::unexpected(r.error());
-    }
-
-    if (bcf_hdr_sync(out_hdr.get()) < 0) {
-        return make_error(ErrorCode::Header, "Failed to sync output header");
-    }
-
     // Get the FILTER field indices
-    auto out_ids = cache_output_filter_ids(out_hdr.get());
+    auto out_ids = cache_output_filter_ids((*hdr).get());
     if (!out_ids) {
         return std::unexpected(
             with_context(out_ids.error(), "Failed to cache output filter IDs"));
@@ -116,7 +64,7 @@
         return make_error(ErrorCode::IO, "Failed to open output VCF file.");
     }
 
-    if (bcf_hdr_write(out_vcf.get(), out_hdr.get()) < 0) {
+    if (bcf_hdr_write(out_vcf.get(), (*hdr).get()) < 0) {
         return make_error(ErrorCode::IO, "Failed to write VCF header.");
     }
 
@@ -127,7 +75,7 @@
     if (write_fail_vcf) {
         fail_vcf.reset(
             hts_open(config.fail_output_vcf.c_str(), output_mode.c_str()));
-        if (!fail_vcf || bcf_hdr_write(fail_vcf.get(), out_hdr.get()) < 0) {
+        if (!fail_vcf || bcf_hdr_write(fail_vcf.get(), (*hdr).get()) < 0) {
             return make_error(ErrorCode::IO,
                               "Failed to open or write failing VCF file.");
         }
@@ -176,7 +124,7 @@
         // Remap the header in case the contigs are not in the same order or
         // have different IDs
         out_rec->rid =
-            bcf_hdr_name2id(out_hdr.get(), bcf_hdr_id2name(rep_hdr, src->rid));
+            bcf_hdr_name2id((*hdr).get(), bcf_hdr_id2name(rep_hdr, src->rid));
         if (out_rec->rid < 0) {
             return make_error(
                 ErrorCode::Record,
@@ -188,14 +136,14 @@
 
         // Update the ID with a check for success. d.id is a char* for the
         // ID field.
-        if (bcf_update_id(out_hdr.get(), out_rec.get(), src->d.id) < 0) {
+        if (bcf_update_id((*hdr).get(), out_rec.get(), src->d.id) < 0) {
             return make_error(ErrorCode::Record,
                               site_label(sr.get(), rep_index) +
                                   ": Failed to update ID for record.");
         }
 
         // Update the alleles and check for success.
-        if (bcf_update_alleles(out_hdr.get(), out_rec.get(),
+        if (bcf_update_alleles((*hdr).get(), out_rec.get(),
                                const_cast<const char **>(src->d.allele),
                                src->n_allele) < 0) {
             return make_error(ErrorCode::Record,
@@ -204,28 +152,26 @@
         }
 
         // Set the FILTER field for the output record
-        if (auto r =
-                set_filters(out_hdr.get(), out_rec.get(), result, *out_ids);
+        if (auto r = set_filters((*hdr).get(), out_rec.get(), result, *out_ids);
             !r) {
             return std::unexpected(
                 with_context(r.error(), site_label(sr.get(), rep_index)));
         }
 
         // Set the INFO fields for the output record
-        if (auto r = set_output_info(out_hdr.get(), out_rec.get(), counts);
-            !r) {
+        if (auto r = set_output_info((*hdr).get(), out_rec.get(), counts); !r) {
             return std::unexpected(
                 with_context(r.error(), site_label(sr.get(), rep_index)));
         }
 
         if (result.pass()) {
             // Write out_rec to output
-            if (bcf_write(out_vcf.get(), out_hdr.get(), out_rec.get()) < 0) {
+            if (bcf_write(out_vcf.get(), (*hdr).get(), out_rec.get()) < 0) {
                 return make_error(ErrorCode::IO, "Failed to write VCF record.");
             }
         } else {
             if (write_fail_vcf) {
-                if (bcf_write(fail_vcf.get(), out_hdr.get(), out_rec.get()) <
+                if (bcf_write(fail_vcf.get(), (*hdr).get(), out_rec.get()) <
                     0) {
                     return make_error(ErrorCode::IO,
                                       "Failed to write failing VCF record.");
@@ -250,14 +196,6 @@
         }
     }
     return {};
-}
-
-std::string command_line_string(int argc, char **argv) {
-    std::string command_line = argv[0];
-    for (int i = 1; i < argc; ++i) {
-        command_line += " " + std::string(argv[i]);
-    }
-    return command_line;
 }
 
 Config build_config(int argc, char **argv) {

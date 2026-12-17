@@ -130,3 +130,82 @@ Result<HdrPtr> build_sites_header(const bcf_hdr_t *src) {
     }
     return out;
 }
+
+std::string command_line_string(int argc, char **argv) {
+    std::string command_line = argv[0];
+    for (int i = 1; i < argc; ++i) {
+        command_line += " " + std::string(argv[i]);
+    }
+    return command_line;
+}
+
+std::string command_line_header(const std::string &command_line) {
+    std::string header = "##mutect_filterCommandLine=" + command_line;
+    header += ("; Date=" + current_time_string());
+    return header;
+}
+
+std::vector<std::string> build_header_lines(const Config &config,
+                                            const std::string &command_line) {
+    std::vector<std::string> header_lines;
+
+    for (const auto &filter : OUTPUT_FILTERS) {
+        auto line = "##FILTER=<ID=" + std::string(filter.id) +
+                    ",Description=\"" + std::string(filter.description) + "\">";
+        header_lines.push_back(line);
+    }
+
+    for (const auto &info : OUTPUT_INFO) {
+        auto line = "##INFO=<ID=" + std::string(info.id) +
+                    ",Number=1,Type=Integer,Description=\"" + info.description +
+                    "\">";
+        header_lines.push_back(line);
+    }
+
+    // Log some details about this program run
+    header_lines.push_back(
+        "##filtering_status=Sites filtered by "
+        "mutect_filter. FILTER is PASS, or lists "
+        "each reason the site failed: missing, low_alt_count or a Mutect2 "
+        "filter carried by more than half of the samples considered.");
+
+    header_lines.push_back("##mutect_filterVersion=" +
+                           std::string(MUTECT_FILTER_VERSION));
+
+    header_lines.push_back(command_line_header(command_line));
+
+    std::string param_line = "##mutect_filterParameters=";
+    param_line += "minimum_depth=" + std::to_string(config.minimum_depth);
+    param_line += ";filter_on_map_qual=" +
+                  std::string(config.filter_on_map_qual ? "true" : "false");
+    param_line += ";filter_on_orientation=" +
+                  std::string(config.filter_on_orientation ? "true" : "false");
+    param_line += ";filter_on_strand_bias=" +
+                  std::string(config.filter_on_strand_bias ? "true" : "false");
+
+    header_lines.push_back(param_line);
+    return header_lines;
+}
+
+Result<HdrPtr> build_output_header(const bcf_hdr_t *merged,
+                                   const Config &config,
+                                   const std::string command_line) {
+    // Sites only; drop samples, INFO and FORMAT
+    auto out_hdr_r = build_sites_header(merged);
+    if (!out_hdr_r) {
+        return std::unexpected(out_hdr_r.error());
+    }
+    HdrPtr out_hdr = std::move(*out_hdr_r);
+
+    // Add our own items to the header
+    auto header_lines = build_header_lines(config, command_line);
+
+    if (auto r = append_header_lines(out_hdr.get(), header_lines); !r) {
+        return std::unexpected(r.error());
+    }
+
+    if (bcf_hdr_sync(out_hdr.get()) < 0) {
+        return make_error(ErrorCode::Header, "Failed to sync output header");
+    }
+    return out_hdr;
+}
