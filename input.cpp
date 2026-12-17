@@ -228,5 +228,5 @@ Result<HdrPtr> merge_headers(const Inputs &inputs) {
                     " for output VCF");
         }
     }
-    return std::move(merged);
+    return merged;
 }

@@ -139,14 +139,14 @@ std::string command_line_string(int argc, char **argv) {
     return command_line;
 }
 
-std::string command_line_header(const std::string &command_line) {
+static std::string command_line_header(const std::string &command_line) {
     std::string header = "##mutect_filterCommandLine=" + command_line;
     header += ("; Date=" + current_time_string());
     return header;
 }
 
-std::vector<std::string> build_header_lines(const Config &config,
-                                            const std::string &command_line) {
+static std::vector<std::string>
+build_header_lines(const Config &config, const std::string &command_line) {
     std::vector<std::string> header_lines;
 
     for (const auto &filter : OUTPUT_FILTERS) {
