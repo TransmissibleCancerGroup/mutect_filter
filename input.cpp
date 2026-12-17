@@ -193,3 +193,40 @@ Result<Inputs> open_inputs(const Config &config) {
 
     return Inputs{std::move(sr), std::move(layout), header_infos};
 }
+
+Result<HdrPtr> merge_headers(const Inputs &inputs) {
+    // Make a combined header for the output.
+    HdrPtr merged(bcf_hdr_dup(bcf_sr_get_header(inputs.sr.get(), 0)),
+                  bcf_hdr_destroy);
+    if (!merged) {
+        return make_error(ErrorCode::Header,
+                          "Failed to duplicate header from first input VCF " +
+                              std::string(inputs.sr->readers[0].fname) +
+                              " for output VCF");
+    }
+
+    for (int i = 1; i < inputs.layout.n_samples; ++i) {
+        if (!bcf_hdr_merge(merged.get(),
+                           bcf_sr_get_header(inputs.sr.get(), i))) {
+            return make_error(ErrorCode::Header,
+                              "Failed to merge header from input VCF " +
+                                  std::string(inputs.sr->readers[i].fname) +
+                                  " for output VCF");
+        }
+    }
+
+    // Also add the whitelist header, if present
+    if (inputs.layout.whitelist) {
+        if (!bcf_hdr_merge(
+                merged.get(),
+                bcf_sr_get_header(inputs.sr.get(), *inputs.layout.whitelist))) {
+            return make_error(
+                ErrorCode::Header,
+                "Failed to merge header from whitelist VCF " +
+                    std::string(
+                        inputs.sr->readers[*inputs.layout.whitelist].fname) +
+                    " for output VCF");
+        }
+    }
+    return std::move(merged);
+}

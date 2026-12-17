@@ -95,3 +95,5 @@ std::string site_label(bcf_srs_t *sr,
                        std::optional<int> file_index = std::nullopt);
 
 [[nodiscard]] Result<Inputs> open_inputs(const Config &config);
+
+[[nodiscard]] Result<HdrPtr> merge_headers(const Inputs &inputs);

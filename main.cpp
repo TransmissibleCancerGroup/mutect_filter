@@ -23,42 +23,18 @@
         return std::unexpected(inputs.error());
     }
 
-    SrsPtr sr = std::move(inputs->sr);
-    ReaderLayout layout = std::move(inputs->layout);
-    std::vector<HeaderInfo> header_infos = std::move(inputs->header_infos);
-
     // Make a combined header for the output.
-    HdrPtr merged(bcf_hdr_dup(bcf_sr_get_header(sr.get(), 0)), bcf_hdr_destroy);
+    auto merged = merge_headers(*inputs);
     if (!merged) {
-        return make_error(ErrorCode::Header,
-                          "Failed to duplicate header from first input VCF " +
-                              std::string(sr->readers[0].fname) +
-                              " for output VCF");
+        return std::unexpected(merged.error());
     }
 
-    for (int i = 1; i < layout.n_samples; ++i) {
-        if (!bcf_hdr_merge(merged.get(), bcf_sr_get_header(sr.get(), i))) {
-            return make_error(ErrorCode::Header,
-                              "Failed to merge header from input VCF " +
-                                  std::string(sr->readers[i].fname) +
-                                  " for output VCF");
-        }
-    }
-
-    // Also add the whitelist header, if present
-    if (layout.whitelist) {
-        if (!bcf_hdr_merge(merged.get(),
-                           bcf_sr_get_header(sr.get(), *layout.whitelist))) {
-            return make_error(
-                ErrorCode::Header,
-                "Failed to merge header from whitelist VCF " +
-                    std::string(sr->readers[*layout.whitelist].fname) +
-                    " for output VCF");
-        }
-    }
+    auto sr = std::move((*inputs).sr);
+    auto layout = std::move((*inputs).layout);
+    auto header_infos = std::move((*inputs).header_infos);
 
     // Sites only; drop samples, INFO and FORMAT
-    auto out_hdr_r = build_sites_header(merged.get());
+    auto out_hdr_r = build_sites_header((*merged).get());
     if (!out_hdr_r) {
         return std::unexpected(
             with_context(out_hdr_r.error(), "building sites-only header"));
