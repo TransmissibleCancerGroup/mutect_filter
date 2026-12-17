@@ -152,3 +152,44 @@ std::string site_label(bcf_srs_t *sr, std::optional<int> file_index) {
                ? std::string(sr->readers[*file_index].fname) + " " + where
                : where;
 }
+
+/*
+  open_inputs
+  --
+    Process the program config and open the all the inputs into
+    an Inputs struct: sr, layout and header infos.
+*/
+Result<Inputs> open_inputs(const Config &config) {
+
+    // Process the VCF files into a list, including the whitelist and
+    // blacklist
+    std::vector<std::string> filenames = config.sample_vcfs;
+    ReaderLayout layout{static_cast<int>(config.sample_vcfs.size())};
+
+    if (!config.whitelist_vcf.empty()) {
+        layout.whitelist = static_cast<int>(filenames.size());
+        filenames.push_back(config.whitelist_vcf);
+    }
+
+    if (!config.blacklist_vcf.empty()) {
+        layout.blacklist = static_cast<int>(filenames.size());
+        filenames.push_back(config.blacklist_vcf);
+    }
+
+    // Initialize the synced BCF reader
+    SrsPtr sr(bcf_sr_init(), bcf_sr_destroy);
+    bcf_sr_set_opt(sr.get(), BCF_SR_REQUIRE_IDX);
+    bcf_sr_set_opt(sr.get(), BCF_SR_PAIR_LOGIC, BCF_SR_PAIR_EXACT);
+
+    for (const auto &filename : filenames) {
+        if (!bcf_sr_add_reader(sr.get(), filename.c_str())) {
+            return make_error(ErrorCode::IO,
+                              "Failed to open VCF file: " + filename + ": " +
+                                  bcf_sr_strerror(sr->errnum));
+        }
+    }
+
+    auto header_infos = process_headers(sr.get(), layout.n_samples);
+
+    return Inputs{std::move(sr), std::move(layout), header_infos};
+}

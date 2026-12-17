@@ -1,5 +1,6 @@
 #pragma once
 
+#include "config.hpp"
 #include "errors.hpp"
 #include "htslib_util.hpp"
 #include <htslib/hts.h>
@@ -18,6 +19,18 @@ struct FilterPositions {
     int map_qual_idx;
     int orientation_idx;
     int strand_bias_idx;
+};
+
+struct HeaderInfo {
+    std::vector<std::string> sample_names;
+    int number_of_samples;
+    FilterPositions filter_positions;
+};
+
+struct Inputs {
+    SrsPtr sr;
+    ReaderLayout layout;
+    std::vector<HeaderInfo> header_infos;
 };
 
 int find_filter_id(const bcf_hdr_t *hdr, const char *filter_name);
@@ -41,11 +54,6 @@ FilterPositions cache_filter_positions(bcf_hdr_t *hdr);
     sample names, number of samples and the positions of the pertinent flags
     (see FilterPositions)
  */
-struct HeaderInfo {
-    std::vector<std::string> sample_names;
-    int number_of_samples;
-    FilterPositions filter_positions;
-};
 
 /*
   process_headers
@@ -85,3 +93,5 @@ std::string position_label(const bcf_hdr_t *hdr, const bcf1_t *rec);
 
 std::string site_label(bcf_srs_t *sr,
                        std::optional<int> file_index = std::nullopt);
+
+[[nodiscard]] Result<Inputs> open_inputs(const Config &config);
