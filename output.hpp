@@ -10,9 +10,9 @@
 #include <vector>
 
 struct OutputFile {
-    HtsFilePtr file;
+    HtsFilePtr handle;
     std::string path;
-    htsFile *get() const { return file.get(); }
+    htsFile *get() const { return handle.get(); }
 };
 
 struct OutputFilter {
@@ -77,7 +77,15 @@ std::string command_line_string(int argc, char **argv);
 
 [[nodiscard]] Result<HdrPtr>
 build_output_header(const bcf_hdr_t *merged, const Config &config,
-                    const std::string command_line);
+                    const std::string &command_line);
 
 [[nodiscard]] Result<OutputFile>
 open_output(const std::string &path, const std::string &mode, bcf_hdr_t *hdr);
+
+[[nodiscard]] Result<std::optional<OutputFile>>
+open_optional_output(const std::string &path, const std::string &mode,
+                     bcf_hdr_t *hdr);
+
+[[nodiscard]] Result<> write_record(OutputFile &file, bcf_hdr_t *hdr,
+                                    bcf1_t *rec);
+[[nodiscard]] Result<> close_output(OutputFile &file);

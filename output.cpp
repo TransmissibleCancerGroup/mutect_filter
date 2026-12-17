@@ -189,7 +189,7 @@ std::vector<std::string> build_header_lines(const Config &config,
 
 Result<HdrPtr> build_output_header(const bcf_hdr_t *merged,
                                    const Config &config,
-                                   const std::string command_line) {
+                                   const std::string &command_line) {
     // Sites only; drop samples, INFO and FORMAT
     auto out_hdr_r = build_sites_header(merged);
     if (!out_hdr_r) {
@@ -224,4 +224,36 @@ Result<OutputFile> open_output(const std::string &path, const std::string &mode,
     }
 
     return OutputFile{std::move(file), path};
+}
+
+Result<std::optional<OutputFile>> open_optional_output(const std::string &path,
+                                                       const std::string &mode,
+                                                       bcf_hdr_t *hdr) {
+    if (path.empty()) {
+        return std::optional<OutputFile>{}; // No output file specified
+    }
+    auto output_file_result = open_output(path, mode, hdr);
+    if (!output_file_result) {
+        return std::unexpected(output_file_result.error());
+    }
+    return std::optional<OutputFile>{std::move(*output_file_result)};
+}
+
+Result<> write_record(OutputFile &file, bcf_hdr_t *hdr, bcf1_t *rec) {
+    if (bcf_write(file.get(), hdr, rec) < 0) {
+        return make_error(ErrorCode::IO,
+                          "Failed to write VCF record to file '" + file.path +
+                              "'");
+    }
+    return {};
+}
+
+Result<> close_output(OutputFile &file) {
+    int retval = hts_close(file.handle.release());
+    if (retval < 0) {
+        return make_error(ErrorCode::IO, "Failed to close output VCF file '" +
+                                             file.path + "' with error code " +
+                                             std::to_string(retval));
+    }
+    return {};
 }
