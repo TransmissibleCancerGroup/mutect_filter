@@ -209,3 +209,19 @@ Result<HdrPtr> build_output_header(const bcf_hdr_t *merged,
     }
     return out_hdr;
 }
+
+Result<OutputFile> open_output(const std::string &path, const std::string &mode,
+                               bcf_hdr_t *hdr) {
+    HtsFilePtr file(hts_open(path.c_str(), mode.c_str()), hts_close);
+    if (!file) {
+        return make_error(ErrorCode::IO,
+                          "Failed to open output VCF file: " + path);
+    }
+
+    if (bcf_hdr_write(file.get(), hdr) < 0) {
+        return make_error(ErrorCode::IO,
+                          "Failed to write VCF header to file: " + path);
+    }
+
+    return OutputFile{std::move(file), path};
+}

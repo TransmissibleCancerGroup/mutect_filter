@@ -3,10 +3,17 @@
 #include "site.hpp"
 #include <array>
 #include <cstring>
+#include <htslib/hts.h>
 #include <iterator>
 #include <optional>
 #include <string>
 #include <vector>
+
+struct OutputFile {
+    HtsFilePtr file;
+    std::string path;
+    htsFile *get() const { return file.get(); }
+};
 
 struct OutputFilter {
     unsigned reason;
@@ -71,3 +78,6 @@ std::string command_line_string(int argc, char **argv);
 [[nodiscard]] Result<HdrPtr>
 build_output_header(const bcf_hdr_t *merged, const Config &config,
                     const std::string command_line);
+
+[[nodiscard]] Result<OutputFile>
+open_output(const std::string &path, const std::string &mode, bcf_hdr_t *hdr);

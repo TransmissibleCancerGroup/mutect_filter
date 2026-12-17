@@ -56,28 +56,27 @@
         output_mode = *write_mode;
     }
 
-    HtsFilePtr out_vcf(
-        hts_open(config.pass_output_vcf.c_str(), output_mode.c_str()),
-        hts_close);
+    std::optional<OutputFile> out_vcf = std::nullopt;
+    std::optional<OutputFile> fail_vcf = std::nullopt;
 
-    if (!out_vcf) {
-        return make_error(ErrorCode::IO, "Failed to open output VCF file.");
-    }
-
-    if (bcf_hdr_write(out_vcf.get(), (*hdr).get()) < 0) {
-        return make_error(ErrorCode::IO, "Failed to write VCF header.");
+    if (auto vcf =
+            open_output(config.pass_output_vcf, output_mode, (*hdr).get());
+        !vcf) {
+        return std::unexpected(vcf.error());
+    } else {
+        out_vcf = std::move(*vcf);
     }
 
     // Set up an output VCF for failing variants if specified, with the file
     // format specified in the config
-    HtsFilePtr fail_vcf(nullptr, hts_close);
     const bool write_fail_vcf = !config.fail_output_vcf.empty();
     if (write_fail_vcf) {
-        fail_vcf.reset(
-            hts_open(config.fail_output_vcf.c_str(), output_mode.c_str()));
-        if (!fail_vcf || bcf_hdr_write(fail_vcf.get(), (*hdr).get()) < 0) {
-            return make_error(ErrorCode::IO,
-                              "Failed to open or write failing VCF file.");
+        if (auto vcf =
+                open_output(config.fail_output_vcf, output_mode, (*hdr).get());
+            !vcf) {
+            return std::unexpected(vcf.error());
+        } else {
+            fail_vcf = std::move(*vcf);
         }
     }
 
@@ -166,12 +165,12 @@
 
         if (result.pass()) {
             // Write out_rec to output
-            if (bcf_write(out_vcf.get(), (*hdr).get(), out_rec.get()) < 0) {
+            if (bcf_write((*out_vcf).get(), (*hdr).get(), out_rec.get()) < 0) {
                 return make_error(ErrorCode::IO, "Failed to write VCF record.");
             }
         } else {
             if (write_fail_vcf) {
-                if (bcf_write(fail_vcf.get(), (*hdr).get(), out_rec.get()) <
+                if (bcf_write((*fail_vcf).get(), (*hdr).get(), out_rec.get()) <
                     0) {
                     return make_error(ErrorCode::IO,
                                       "Failed to write failing VCF record.");
@@ -180,14 +179,14 @@
         }
     }
 
-    int retval = hts_close(out_vcf.release());
+    int retval = hts_close(out_vcf->file.release());
     if (retval < 0) {
         return make_error(ErrorCode::IO,
                           "Failed to close output VCF file with error code " +
                               std::to_string(retval));
     }
     if (write_fail_vcf) {
-        int retval = hts_close(fail_vcf.release());
+        int retval = hts_close(fail_vcf->file.release());
         if (retval < 0) {
             return make_error(
                 ErrorCode::IO,
