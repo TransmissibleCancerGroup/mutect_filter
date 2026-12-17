@@ -191,7 +191,7 @@ Result<Inputs> open_inputs(const Config &config) {
 
     auto header_infos = process_headers(sr.get(), layout.n_samples);
 
-    return Inputs{std::move(sr), std::move(layout), header_infos};
+    return Inputs{std::move(sr), std::move(layout), std::move(header_infos)};
 }
 
 Result<HdrPtr> merge_headers(const Inputs &inputs) {
