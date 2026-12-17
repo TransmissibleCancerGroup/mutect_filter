@@ -97,3 +97,5 @@ std::string site_label(bcf_srs_t *sr,
 [[nodiscard]] Result<Inputs> open_inputs(const Config &config);
 
 [[nodiscard]] Result<HdrPtr> merge_headers(const Inputs &inputs);
+
+bool site_selected(const bcf_srs_t *sr, const ReaderLayout &layout);

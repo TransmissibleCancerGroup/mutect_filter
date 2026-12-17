@@ -230,3 +230,13 @@ Result<HdrPtr> merge_headers(const Inputs &inputs) {
     }
     return merged;
 }
+
+bool site_selected(const bcf_srs_t *sr, const ReaderLayout &layout) {
+    if (layout.whitelist && !bcf_sr_has_line(sr, *layout.whitelist)) {
+        return false;
+    }
+    if (layout.blacklist && bcf_sr_has_line(sr, *layout.blacklist)) {
+        return false;
+    }
+    return true;
+}

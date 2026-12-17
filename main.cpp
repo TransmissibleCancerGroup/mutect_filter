@@ -67,41 +67,35 @@
 
     RecPtr out_rec(bcf_init(), bcf_destroy);
 
+    // Local variables
+    bcf_srs_t *sr = inputs->sr.get();
+    ReaderLayout &layout = inputs->layout;
+
     // LOOP OVER RECORDS
-    while (bcf_sr_next_line(inputs->sr.get())) {
+    while (bcf_sr_next_line(sr)) {
         // Check all samples are biallelic, otherwise exit with an error
-        if (auto r = all_biallelic(inputs->sr.get(), inputs->layout); !r) {
-            return std::unexpected(
-                with_context(r.error(), site_label(inputs->sr.get())));
+        if (auto r = all_biallelic(sr, layout); !r) {
+            return std::unexpected(with_context(r.error(), site_label(sr)));
         }
 
-        if (inputs->layout.whitelist &&
-            !bcf_sr_has_line(inputs->sr.get(), *inputs->layout.whitelist)) {
-            continue;
-        }
-        if (inputs->layout.blacklist &&
-            bcf_sr_has_line(inputs->sr.get(), *inputs->layout.blacklist)) {
+        // Skip this site if it is not selected by the whitelist/blacklist
+        if (!site_selected(sr, layout)) {
             continue;
         }
 
-        SiteCounts counts =
-            count_site_flags(inputs->sr.get(), inputs->layout,
-                             inputs->header_infos, config, ad_buffer);
+        SiteCounts counts = count_site_flags(sr, layout, inputs->header_infos,
+                                             config, ad_buffer);
 
         SiteResult result = decide_pass_fail(counts, config);
 
         // Build the representative record
-        int rep_index = result.counts.sample_index >= 0
-                            ? result.counts.sample_index
-                            : inputs->layout.whitelist.value_or(-1);
-        if (rep_index < 0 || !bcf_sr_has_line(inputs->sr.get(), rep_index)) {
-            return make_error(ErrorCode::Record,
-                              "No representative record found for site " +
-                                  site_label(inputs->sr.get()));
+        auto rep = representative_reader(sr, counts, layout);
+        if (!rep) {
+            return std::unexpected(with_context(rep.error(), site_label(sr)));
         }
 
-        bcf1_t *src = bcf_sr_get_line(inputs->sr.get(), rep_index);
-        bcf_hdr_t *rep_hdr = bcf_sr_get_header(inputs->sr.get(), rep_index);
+        bcf1_t *src = bcf_sr_get_line(sr, *rep);
+        bcf_hdr_t *rep_hdr = bcf_sr_get_header(sr, *rep);
         bcf_unpack(src, BCF_UN_STR); // ID + alleles
 
         bcf_clear(out_rec.get());
@@ -123,7 +117,7 @@
         // ID field.
         if (bcf_update_id(hdr->get(), out_rec.get(), src->d.id) < 0) {
             return make_error(ErrorCode::Record,
-                              site_label(inputs->sr.get(), rep_index) +
+                              site_label(sr, *rep) +
                                   ": Failed to update ID for record.");
         }
 
@@ -132,56 +126,40 @@
                                const_cast<const char **>(src->d.allele),
                                src->n_allele) < 0) {
             return make_error(ErrorCode::Record,
-                              site_label(inputs->sr.get(), rep_index) +
+                              site_label(sr, *rep) +
                                   ": Failed to update alleles for record.");
         }
 
         // Set the FILTER field for the output record
         if (auto r = set_filters(hdr->get(), out_rec.get(), result, *out_ids);
             !r) {
-            return std::unexpected(with_context(
-                r.error(), site_label(inputs->sr.get(), rep_index)));
+            return std::unexpected(
+                with_context(r.error(), site_label(sr, *rep)));
         }
 
         // Set the INFO fields for the output record
         if (auto r = set_output_info(hdr->get(), out_rec.get(), counts); !r) {
-            return std::unexpected(with_context(
-                r.error(), site_label(inputs->sr.get(), rep_index)));
+            return std::unexpected(
+                with_context(r.error(), site_label(sr, *rep)));
         }
 
-        if (result.pass()) {
-            // Write out_rec to output
-            if (pass_out) {
-                auto r = write_record(*pass_out, hdr->get(), out_rec.get());
-                if (!r) {
-                    return std::unexpected(with_context(
-                        r.error(), site_label(inputs->sr.get(), rep_index)));
-                }
-            }
-        } else {
-            if (fail_out) {
-                auto r = write_record(*fail_out, hdr->get(), out_rec.get());
-                if (!r) {
-                    return std::unexpected(with_context(
-                        r.error(), site_label(inputs->sr.get(), rep_index)));
-                }
+        // Write out_rec to output
+        auto &target = result.pass() ? pass_out : fail_out;
+        if (target) {
+            if (auto r = write_record(*target, hdr->get(), out_rec.get()); !r) {
+                return std::unexpected(
+                    with_context(r.error(), site_label(sr, *rep)));
             }
         }
     }
 
-    int retval = hts_close(pass_out->handle.release());
-    if (retval < 0) {
-        return make_error(ErrorCode::IO,
-                          "Failed to close output VCF file with error code " +
-                              std::to_string(retval));
-    }
-    if (fail_out) {
-        int retval = hts_close(fail_out->handle.release());
-        if (retval < 0) {
-            return make_error(
-                ErrorCode::IO,
-                "Failed to close failing VCF file with error code " +
-                    std::to_string(retval));
+    // Close files
+    for (auto *out : {&pass_out, &fail_out}) {
+        if (out) {
+            auto r = close_output(**out);
+            if (!r) {
+                return std::unexpected(r.error());
+            }
         }
     }
     return {};

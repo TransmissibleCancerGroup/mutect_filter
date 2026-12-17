@@ -84,3 +84,16 @@ SiteResult decide_pass_fail(const SiteCounts &counts, const Config &config) {
     }
     return result;
 }
+
+Result<int> representative_reader(const bcf_srs_t *sr, const SiteCounts &counts,
+                                  const ReaderLayout &layout) {
+    if (counts.sample_index >= 0) {
+        return counts.sample_index;
+    }
+    if (layout.whitelist && bcf_sr_has_line(sr, *layout.whitelist)) {
+        return *layout.whitelist;
+    }
+    return make_error(ErrorCode::Internal,
+                      "No representative reader found: no sample has a record "
+                      "and no whitelist record is present");
+}
