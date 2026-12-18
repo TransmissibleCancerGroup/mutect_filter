@@ -261,8 +261,12 @@ Result<> close_output(OutputFile &file) {
 Result<> build_output_record(bcf1_t *out_rec, bcf_hdr_t *hdr,
                              const OutputFilterIds &ids, bcf_srs_t *sr, int rep,
                              const SiteResult &result) {
-    // Check these for failure? Should be ok if we got this far.
     bcf1_t *src = bcf_sr_get_line(sr, rep);
+    if (!src) {
+        return make_error(ErrorCode::Internal, "Representative reader " +
+                                                   std::to_string(rep) +
+                                                   " has no record");
+    }
     bcf_hdr_t *rep_hdr = bcf_sr_get_header(sr, rep);
     bcf_unpack(src, BCF_UN_STR); // ID + alleles
 
