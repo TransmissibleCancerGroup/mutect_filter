@@ -21,21 +21,14 @@
     }
 
     // Make a combined header for the output.
-    auto merged = merge_headers(*inputs);
-    if (!merged) {
-        return std::unexpected(merged.error());
+    auto src_hdr = merge_headers(*inputs);
+    if (!src_hdr) {
+        return std::unexpected(src_hdr.error());
     }
 
-    auto hdr = build_output_header((*merged).get(), config, command_line);
+    auto hdr = make_sites_only_header((*src_hdr).get(), config, command_line);
     if (!hdr) {
         return std::unexpected(hdr.error());
-    }
-
-    // Get the FILTER field indices
-    auto out_ids = cache_output_filter_ids(hdr->get());
-    if (!out_ids) {
-        return std::unexpected(
-            with_context(out_ids.error(), "Failed to cache output filter IDs"));
     }
 
     // Set up an output VCF to write to either a file or stdout, depending
@@ -49,15 +42,15 @@
     }
     std::string write_mode = *write_mode_r;
 
-    auto pass_r =
-        open_optional_output(config.pass_output_vcf, write_mode, hdr->get());
+    auto pass_r = open_optional_output(config.pass_output_vcf, write_mode,
+                                       hdr->header.get());
     if (!pass_r) {
         return std::unexpected(pass_r.error());
     }
     std::optional<OutputFile> pass_out = std::move(*pass_r);
 
-    auto fail_r =
-        open_optional_output(config.fail_output_vcf, write_mode, hdr->get());
+    auto fail_r = open_optional_output(config.fail_output_vcf, write_mode,
+                                       hdr->header.get());
     if (!fail_r) {
         return std::unexpected(fail_r.error());
     }
@@ -100,8 +93,7 @@
 
         // Build the output record. Set the FILTER and INFO fields based on the
         // SiteResult
-        if (auto r = build_output_record(out_rec.get(), hdr->get(), *out_ids,
-                                         sr, *rep, result);
+        if (auto r = build_output_record(out_rec.get(), *hdr, sr, *rep, result);
             !r) {
             return std::unexpected(
                 with_context(r.error(), site_label(sr, *rep)));
@@ -110,7 +102,9 @@
         // Write out_rec to output
         auto &target = result.pass() ? pass_out : fail_out;
         if (target) {
-            if (auto r = write_record(*target, hdr->get(), out_rec.get()); !r) {
+            if (auto r =
+                    write_record(*target, hdr->header.get(), out_rec.get());
+                !r) {
                 return std::unexpected(
                     with_context(r.error(), site_label(sr, *rep)));
             }

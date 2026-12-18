@@ -83,11 +83,25 @@ std::string current_time_string() {
     return oss.str();
 }
 
+static const char *hrec_id(const bcf_hrec_t *h) {
+    for (int i = 0; i < h->nkeys; ++i) {
+        if (strcmp(h->keys[i], "ID") == 0) {
+            return h->vals[i];
+        }
+    }
+    return nullptr;
+}
+
+static bool keep_format_id(const char *id) {
+    return id && (strcmp(id, "GT") == 0 || strcmp(id, "AD") == 0 ||
+                  strcmp(id, "AF") == 0 || strcmp(id, "DP") == 0);
+}
+
 static bool keep_header_line(const bcf_hrec_t *h) {
     switch (h->type) {
     case BCF_HL_INFO:
-    case BCF_HL_FMT:
     case BCF_HL_FLT:
+    case BCF_HL_FMT:
         return false;
     case BCF_HL_GEN:
         return std::strcmp(h->key, "fileformat") != 0 &&
@@ -99,7 +113,7 @@ static bool keep_header_line(const bcf_hrec_t *h) {
     }
 }
 
-Result<HdrPtr> build_sites_header(const bcf_hdr_t *src) {
+static Result<HdrPtr> copy_input_header(const bcf_hdr_t *src) {
     HdrPtr out(bcf_hdr_init("w"), bcf_hdr_destroy);
     if (!out) {
         // No header created, so nothing to free. Just return an error.
@@ -131,6 +145,60 @@ Result<HdrPtr> build_sites_header(const bcf_hdr_t *src) {
     return out;
 }
 
+static Result<> copy_format_lines(const bcf_hdr_t *src, bcf_hdr_t *dst) {
+    for (int i = 0; i < src->nhrec; ++i) {
+        bcf_hrec_t *h = src->hrec[i];
+        if (h->type != BCF_HL_FMT) {
+            continue;
+        }
+        const char *id = hrec_id(h);
+        if (!keep_format_id(id)) {
+            continue;
+        }
+        bcf_hrec_t *copy = bcf_hrec_dup(h);
+        if (!copy) {
+            return make_error(ErrorCode::Header,
+                              "Failed to duplicate header line '" +
+                                  std::string(h->key) + "'");
+        }
+
+        if (bcf_hdr_add_hrec(dst, copy) < 0) {
+            // Failed to add the header line, but the copy still needs to be
+            // freed.
+            bcf_hrec_destroy(copy);
+            return make_error(ErrorCode::Header, "Failed to add header line '" +
+                                                     std::string(h->key) + "'");
+        }
+    }
+    return {};
+}
+
+static Result<> add_samples(bcf_hdr_t *dst,
+                            const std::vector<HeaderInfo> &header_infos) {
+    for (auto &info : header_infos) {
+        if (bcf_hdr_add_sample(dst, info.sample_names.back().c_str()) < 0) {
+            auto message = "Failed to add sample '" + info.sample_names.back() +
+                           "' to output header";
+            return make_error(ErrorCode::Header, message);
+        }
+    }
+    return {};
+}
+
+static Result<OutputHeader> finalise(HdrPtr hdr) {
+    if (bcf_hdr_sync(hdr.get()) < 0) {
+        return make_error(ErrorCode::Header, "Failed to sync output header");
+    }
+
+    auto filter_ids_r = cache_output_filter_ids(hdr.get());
+    if (!filter_ids_r) {
+        return std::unexpected(filter_ids_r.error());
+    }
+
+    OutputHeader output_header{std::move(hdr), std::move(*filter_ids_r)};
+    return output_header;
+}
+
 std::string command_line_string(int argc, char **argv) {
     std::string command_line = argv[0];
     for (int i = 1; i < argc; ++i) {
@@ -148,19 +216,6 @@ static std::string command_line_header(const std::string &command_line) {
 static std::vector<std::string>
 build_header_lines(const Config &config, const std::string &command_line) {
     std::vector<std::string> header_lines;
-
-    for (const auto &filter : OUTPUT_FILTERS) {
-        auto line = "##FILTER=<ID=" + std::string(filter.id) +
-                    ",Description=\"" + std::string(filter.description) + "\">";
-        header_lines.push_back(line);
-    }
-
-    for (const auto &info : OUTPUT_INFO) {
-        auto line = "##INFO=<ID=" + std::string(info.id) +
-                    ",Number=1,Type=Integer,Description=\"" + info.description +
-                    "\">";
-        header_lines.push_back(line);
-    }
 
     // Log some details about this program run
     header_lines.push_back(
@@ -184,14 +239,28 @@ build_header_lines(const Config &config, const std::string &command_line) {
                   std::string(config.filter_on_strand_bias ? "true" : "false");
 
     header_lines.push_back(param_line);
+
+    for (const auto &filter : OUTPUT_FILTERS) {
+        auto line = "##FILTER=<ID=" + std::string(filter.id) +
+                    ",Description=\"" + std::string(filter.description) + "\">";
+        header_lines.push_back(line);
+    }
+
+    for (const auto &info : OUTPUT_INFO) {
+        auto line = "##INFO=<ID=" + std::string(info.id) +
+                    ",Number=1,Type=Integer,Description=\"" + info.description +
+                    "\">";
+        header_lines.push_back(line);
+    }
+
     return header_lines;
 }
 
-Result<HdrPtr> build_output_header(const bcf_hdr_t *merged,
-                                   const Config &config,
-                                   const std::string &command_line) {
+Result<OutputHeader> make_sites_only_header(const bcf_hdr_t *input_header,
+                                            const Config &config,
+                                            const std::string &command_line) {
     // Sites only; drop samples, INFO and FORMAT
-    auto out_hdr_r = build_sites_header(merged);
+    auto out_hdr_r = copy_input_header(input_header);
     if (!out_hdr_r) {
         return std::unexpected(out_hdr_r.error());
     }
@@ -204,10 +273,45 @@ Result<HdrPtr> build_output_header(const bcf_hdr_t *merged,
         return std::unexpected(r.error());
     }
 
-    if (bcf_hdr_sync(out_hdr.get()) < 0) {
-        return make_error(ErrorCode::Header, "Failed to sync output header");
+    return finalise(std::move(out_hdr));
+}
+
+Result<OutputHeader>
+make_merged_samples_header(const bcf_hdr_t *input_header, const Config &config,
+                           const std::string &command_line,
+                           const std::vector<HeaderInfo> &header_infos) {
+    // Sites only; drop samples, INFO and FORMAT
+    auto out_hdr_r = copy_input_header(input_header);
+    if (!out_hdr_r) {
+        return std::unexpected(out_hdr_r.error());
     }
-    return out_hdr;
+    HdrPtr out_hdr = std::move(*out_hdr_r);
+
+    // Add our own items to the header
+    auto header_lines = build_header_lines(config, command_line);
+
+    header_lines.push_back(
+        "##FORMAT=<ID=FT,Number=1,Type=String,Description=\"Mutect2 FILTER "
+        "value for this samples at this site (PASS, or a ;-separated list)\">");
+
+    header_lines.push_back(
+        "##FORMAT=<ID=CONS,Number=1,Type=Integer,Description=\"1 if this "
+        "sample's tumour ALT depth reached threshold, 0 if it didn't, or . if "
+        "there was no record at this site\">");
+
+    if (auto r = append_header_lines(out_hdr.get(), header_lines); !r) {
+        return std::unexpected(r.error());
+    }
+
+    if (auto r = copy_format_lines(input_header, out_hdr.get()); !r) {
+        return std::unexpected(r.error());
+    }
+
+    if (auto r = add_samples(out_hdr.get(), header_infos); !r) {
+        return std::unexpected(r.error());
+    }
+
+    return finalise(std::move(out_hdr));
 }
 
 Result<OutputFile> open_output(const std::string &path, const std::string &mode,
@@ -258,9 +362,11 @@ Result<> close_output(OutputFile &file) {
     return {};
 }
 
-Result<> build_output_record(bcf1_t *out_rec, bcf_hdr_t *hdr,
-                             const OutputFilterIds &ids, bcf_srs_t *sr, int rep,
-                             const SiteResult &result) {
+Result<> build_output_record(bcf1_t *out_rec, const OutputHeader &header,
+                             bcf_srs_t *sr, int rep, const SiteResult &result) {
+    const auto hdr = header.header.get();
+    auto &ids = header.filter_ids;
+
     bcf1_t *src = bcf_sr_get_line(sr, rep);
     if (!src) {
         return make_error(ErrorCode::Internal, "Representative reader " +

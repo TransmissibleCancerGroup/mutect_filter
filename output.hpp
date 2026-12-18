@@ -60,6 +60,11 @@ inline constexpr OutputInfo OUTPUT_INFO[] = {
      &SiteCounts::strand_bias_count}};
 constexpr size_t N_OUTPUT_INFO = std::size(OUTPUT_INFO);
 
+struct OutputHeader {
+    HdrPtr header;
+    OutputFilterIds filter_ids;
+};
+
 [[nodiscard]] Result<OutputFilterIds> cache_output_filter_ids(bcf_hdr_t *hdr);
 
 [[nodiscard]] Result<> set_filters(bcf_hdr_t *out_hdr, bcf1_t *out_rec,
@@ -75,10 +80,6 @@ append_header_lines(bcf_hdr_t *out_hdr, const std::vector<std::string> &lines);
 std::string current_time_string();
 std::string command_line_string(int argc, char **argv);
 
-[[nodiscard]] Result<HdrPtr>
-build_output_header(const bcf_hdr_t *merged, const Config &config,
-                    const std::string &command_line);
-
 [[nodiscard]] Result<OutputFile>
 open_output(const std::string &path, const std::string &mode, bcf_hdr_t *hdr);
 
@@ -90,7 +91,16 @@ open_optional_output(const std::string &path, const std::string &mode,
                                     bcf1_t *rec);
 [[nodiscard]] Result<> close_output(OutputFile &file);
 
-[[nodiscard]] Result<> build_output_record(bcf1_t *out_rec, bcf_hdr_t *hdr,
-                                           const OutputFilterIds &ids,
+[[nodiscard]] Result<> build_output_record(bcf1_t *out_rec,
+                                           const OutputHeader &header,
                                            bcf_srs_t *sr, int rep,
                                            const SiteResult &result);
+
+[[nodiscard]] Result<OutputHeader>
+make_sites_only_header(const bcf_hdr_t *input_header, const Config &config,
+                       const std::string &command_line);
+
+[[nodiscard]] Result<OutputHeader>
+make_merged_samples_header(const bcf_hdr_t *input_header, const Config &config,
+                           const std::string &command_line,
+                           const std::vector<HeaderInfo> &header_infos);
