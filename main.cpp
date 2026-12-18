@@ -118,9 +118,9 @@
     }
     // Check for errors
     if (sr->errnum) {
-        return std::unexpected(make_error(
-            ErrorCode::IO, "Error reading input VCF files: " +
-                               std::string(bcf_sr_strerror(sr->errnum))));
+        return make_error(ErrorCode::IO,
+                          "Error reading input VCF files: " +
+                              std::string(bcf_sr_strerror(sr->errnum)));
     }
 
     // Close files
