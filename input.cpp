@@ -50,11 +50,11 @@ std::vector<HeaderInfo> process_headers(bcf_srs_t *sr, const int nfiles) {
 
 Result<int32_t> get_alt_allele_depth(bcf_hdr_t *header, bcf1_t *reci,
                                      const HeaderInfo &header_info,
-                                     HtsBuffer &ad_buffer) {
+                                     FormatBuffer<int32_t> &ad_buffer) {
 
     // Extract the Allele Depth (AD) values - populates an array of int values
     // for each allele in each sample
-    int ret = ad_buffer.fetch(header, reci);
+    int ret = ad_buffer.fetch(header, reci, "AD");
 
     if (ret < 0) {
         return make_error(ErrorCode::Record,

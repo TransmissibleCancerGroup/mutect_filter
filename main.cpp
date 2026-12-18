@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <htslib/hts.h>
 #include <htslib/synced_bcf_reader.h>
 #include <htslib/vcf.h>
@@ -82,7 +83,7 @@
                               std::move(*merged_out_r)};
     }
 
-    HtsBuffer ad_buffer; // Buffer to hold AD values
+    FormatBuffer<int32_t> ad_buffer; // Buffer to hold AD values
 
     // Local variables
     bcf_srs_t *sr = inputs->sr.get();

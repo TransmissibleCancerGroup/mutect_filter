@@ -35,7 +35,8 @@ SiteResult decide_pass_fail(const SiteCounts &counts, const Config &config);
 
 SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                             const std::vector<HeaderInfo> &header_infos,
-                            const Config &config, HtsBuffer &ad_buffer);
+                            const Config &config,
+                            FormatBuffer<int32_t> &ad_buffer);
 
 [[nodiscard]] Result<int> representative_reader(const bcf_srs_t *sr,
                                                 const SiteCounts &counts,

@@ -2,7 +2,8 @@
 
 SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                             const std::vector<HeaderInfo> &header_infos,
-                            const Config &config, HtsBuffer &ad_buffer) {
+                            const Config &config,
+                            FormatBuffer<int32_t> &ad_buffer) {
     SiteCounts counts;
 
     for (int i = 0; i < layout.n_samples; ++i) {

@@ -82,7 +82,8 @@ std::vector<HeaderInfo> process_headers(bcf_srs_t *sr, const int nfiles);
  */
 [[nodiscard]] Result<int32_t>
 get_alt_allele_depth(bcf_hdr_t *header, bcf1_t *reci,
-                     const HeaderInfo &header_info, HtsBuffer &ad_buffer);
+                     const HeaderInfo &header_info,
+                     FormatBuffer<int32_t> &ad_buffer);
 
 /*
   Validate input - check for a given site that the samples are all biallelic
