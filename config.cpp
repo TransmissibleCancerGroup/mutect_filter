@@ -34,20 +34,24 @@ Config parse_args(int argc, char **argv) {
 
     auto *output_group = app.add_option_group(
         "Output Options",
-        "Options for specifying output VCF files and format. At least one of "
-        "--output-pass, --output-fail or --output-merge must be specified. "
-        "Multiple options are allowed, but they can't point to the same file.");
+        "Options for specifying output VCF files. At least one of "
+        "--output-pass, --output-fail or --output-merge must be specified. '-' "
+        "can be used to write to stdout. Multiple options are allowed, but "
+        "they can't all point to the same destination.");
 
-    output_group->add_option("-o,--output-pass", config.pass_output_vcf,
-                             "Output VCF file for passing variants (optional)");
+    output_group->add_option(
+        "-o,--output-pass", config.pass_output_vcf,
+        "Output VCF file for passing variants, or '-' for stdout (optional)");
 
-    output_group->add_option("-f,--output-fail", config.fail_output_vcf,
-                             "Output VCF file for failing variants (optional)");
+    output_group->add_option(
+        "-f,--output-fail", config.fail_output_vcf,
+        "Output VCF file for failing variants, or '-' for stdout (optional)");
 
     output_group->add_option(
         "-m,--output-merged", config.merged_output_vcf,
         "Output VCF file that merges all input samples, keeps their genotyping "
-        "data, and annotates all PASS/FAIL sites (optional)");
+        "data, and annotates all PASS/FAIL sites. '-' can be used for stdout "
+        "(optional)");
 
     output_group->require_option(
         1, 3); // At least one output option must be specified
