@@ -89,7 +89,7 @@ add_executable(mutect_filter main.cpp config.cpp input.cpp output.cpp site.cpp)
 target_include_directories(mutect_filter SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/CLI11")
 target_link_libraries(mutect_filter PRIVATE htslib::htslib)
 target_compile_definitions(mutect_filter PRIVATE MUTECT_FILTER_VERSION="${MF_VERSION_FULL}")
-target_compile_options(mutect_filter PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(mutect_filter PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
 
 if(STATIC_BUILD)
   set(MI_BUILD_SHARED OFF CACHE BOOL "" FORCE)
