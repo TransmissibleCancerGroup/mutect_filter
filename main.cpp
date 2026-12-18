@@ -155,7 +155,7 @@
 
     // Close files
     for (auto *out : {&pass_out, &fail_out}) {
-        if (out) {
+        if (*out) {
             auto r = close_output(**out);
             if (!r) {
                 return std::unexpected(r.error());
