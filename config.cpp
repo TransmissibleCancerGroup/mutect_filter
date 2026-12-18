@@ -1,5 +1,6 @@
+#include <algorithm>
 #include <cstdlib>
-#include <stdexcept>
+#include <filesystem>
 
 #include "CLI11.hpp"
 #include "config.hpp"
@@ -31,11 +32,25 @@ Config parse_args(int argc, char **argv) {
                    "'active' in the filters (default: 3)")
         ->check(CLI::PositiveNumber);
 
-    app.add_option("-o,--output-pass", config.pass_output_vcf,
-                   "Output VCF file for passing variants (default: stdout)");
+    auto *output_group = app.add_option_group(
+        "Output Options",
+        "Options for specifying output VCF files and format. At least one of "
+        "--output-pass, --output-fail or --output-merge must be specified. "
+        "Multiple options are allowed, but they can't point to the same file.");
 
-    app.add_option("-f,--output-fail", config.fail_output_vcf,
-                   "Output VCF file for failing variants (optional)");
+    output_group->add_option("-o,--output-pass", config.pass_output_vcf,
+                             "Output VCF file for passing variants (optional)");
+
+    output_group->add_option("-f,--output-fail", config.fail_output_vcf,
+                             "Output VCF file for failing variants (optional)");
+
+    output_group->add_option(
+        "-m,--output-merged", config.merged_output_vcf,
+        "Output VCF file that merges all input samples, keeps their genotyping "
+        "data, and annotates all PASS/FAIL sites (optional)");
+
+    output_group->require_option(
+        1, 3); // At least one output option must be specified
 
     app.add_option("-O,--output-type", config.format,
                    "htslib output format (u|b|v|z, default: v)")
@@ -55,6 +70,27 @@ Config parse_args(int argc, char **argv) {
         "Enable or disable filtering on strand bias flag (default: enabled)");
     app.set_version_flag("-v,--version", MUTECT_FILTER_VERSION,
                          "Print version information and exit");
+
+    app.callback([&]() {
+        namespace fs = std::filesystem;
+        std::vector<fs::path> outputs;
+
+        for (const auto &output_file :
+             {config.pass_output_vcf, config.fail_output_vcf,
+              config.merged_output_vcf}) {
+            if (!output_file.empty()) {
+                outputs.push_back(fs::weakly_canonical(output_file));
+            }
+        }
+
+        std::sort(outputs.begin(), outputs.end());
+
+        if (std::adjacent_find(outputs.begin(), outputs.end()) !=
+            outputs.end()) {
+            throw CLI::ValidationError(
+                "Output options must specify different files");
+        }
+    });
 
     try {
         app.parse(argc, argv);

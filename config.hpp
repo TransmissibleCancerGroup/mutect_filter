@@ -11,8 +11,9 @@ struct Config {
     bool filter_on_map_qual = true;
     bool filter_on_orientation = false;
     bool filter_on_strand_bias = true;
-    std::string pass_output_vcf = "-"; // Default to stdout
-    std::string fail_output_vcf = "";
+    std::string pass_output_vcf;
+    std::string fail_output_vcf;
+    std::string merged_output_vcf;
     std::string format = "v"; // Default output to uncompressed VCF
 };
 
