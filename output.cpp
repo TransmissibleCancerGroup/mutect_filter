@@ -415,3 +415,14 @@ Result<> build_output_record(bcf1_t *out_rec, const OutputHeader &header,
     }
     return {};
 }
+
+Result<> set_missing_genotypes(bcf_hdr_t *hdr, bcf1_t *rec) {
+    const int n_samples = bcf_hdr_nsamples(hdr);
+    std::vector<int32_t> gt(n_samples * 2,
+                            bcf_gt_missing); // Two alleles per sample
+    if (bcf_update_genotypes(hdr, rec, gt.data(), static_cast<int>(gt.size())) <
+        0) {
+        return make_error(ErrorCode::Record, "Failed to set missing genotypes");
+    }
+    return {};
+}

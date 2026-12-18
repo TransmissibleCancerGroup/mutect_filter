@@ -63,19 +63,20 @@ constexpr size_t N_OUTPUT_INFO = std::size(OUTPUT_INFO);
 struct OutputHeader {
     HdrPtr header_ptr;
     OutputFilterIds filter_ids;
+    bcf_hdr_t *get() const { return header_ptr.get(); }
 };
 
 struct SitesOutput {
     OutputHeader header;
     RecPtr rec;
-    std::optional<OutputFile> pass_out;
-    std::optional<OutputFile> fail_out;
+    std::optional<OutputFile> pass;
+    std::optional<OutputFile> fail;
 };
 
 struct MergedOutput {
     OutputHeader header;
     RecPtr rec;
-    std::optional<OutputFile> merged_out;
+    OutputFile file;
 };
 
 [[nodiscard]] Result<OutputFilterIds> cache_output_filter_ids(bcf_hdr_t *hdr);
@@ -117,3 +118,5 @@ make_sites_only_header(const bcf_hdr_t *input_header, const Config &config,
 make_merged_samples_header(const bcf_hdr_t *input_header, const Config &config,
                            const std::string &command_line,
                            const std::vector<HeaderInfo> &header_infos);
+
+[[nodiscard]] Result<> set_missing_genotypes(bcf_hdr_t *hdr, bcf1_t *rec);

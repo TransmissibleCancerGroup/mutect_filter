@@ -47,14 +47,14 @@
             return std::unexpected(sites_hdr_r.error());
         }
         auto pass_r = open_optional_output(config.pass_output_vcf, write_mode,
-                                           sites_hdr_r->header_ptr.get());
+                                           sites_hdr_r->get());
         if (!pass_r) {
             return std::unexpected(pass_r.error());
         }
         std::optional<OutputFile> pass_out = std::move(*pass_r);
 
         auto fail_r = open_optional_output(config.fail_output_vcf, write_mode,
-                                           sites_hdr_r->header_ptr.get());
+                                           sites_hdr_r->get());
         if (!fail_r) {
             return std::unexpected(fail_r.error());
         }
@@ -66,20 +66,20 @@
 
     if (!config.merged_output_vcf.empty()) {
         auto merged_hdr_r = make_merged_samples_header(
-            (*src_hdr).get(), config, command_line, (*inputs).header_infos);
+            src_hdr->get(), config, command_line, inputs->header_infos);
         if (!merged_hdr_r) {
             return std::unexpected(merged_hdr_r.error());
         }
 
         auto merged_out_r = open_output(config.merged_output_vcf, write_mode,
-                                        merged_hdr_r->header_ptr.get());
+                                        merged_hdr_r->get());
         if (!merged_out_r) {
             return std::unexpected(merged_out_r.error());
         }
-        std::optional<OutputFile> merged_out = std::move(*merged_out_r);
+
         merged = MergedOutput{std::move(*merged_hdr_r),
                               RecPtr(bcf_init(), bcf_destroy),
-                              std::move(merged_out)};
+                              std::move(*merged_out_r)};
     }
 
     HtsBuffer ad_buffer; // Buffer to hold AD values
@@ -115,20 +115,48 @@
             return std::unexpected(with_context(rep.error(), site_label(sr)));
         }
 
-        // Build the output record. Set the FILTER and INFO fields based on the
-        // SiteResult
-        if (auto r = build_output_record(sites->rec.get(), sites->header, sr,
-                                         *rep, result);
-            !r) {
-            return std::unexpected(
-                with_context(r.error(), site_label(sr, *rep)));
+        if (sites) {
+            // Build the output record. Set the FILTER and INFO fields based on
+            // the SiteResult
+            if (auto r = build_output_record(sites->rec.get(), sites->header,
+                                             sr, *rep, result);
+                !r) {
+                return std::unexpected(
+                    with_context(r.error(), site_label(sr, *rep)));
+            }
+
+            // Write out_rec to output
+            auto &target = result.pass() ? sites->pass : sites->fail;
+            if (target) {
+                if (auto r = write_record(*target, sites->header.get(),
+                                          sites->rec.get());
+                    !r) {
+                    return std::unexpected(
+                        with_context(r.error(), site_label(sr, *rep)));
+                }
+            }
         }
 
-        // Write out_rec to output
-        auto &target = result.pass() ? sites->pass_out : sites->fail_out;
-        if (target) {
-            if (auto r = write_record(*target, sites->header.header_ptr.get(),
-                                      sites->rec.get());
+        if (merged) {
+            // Build the output record. Set the FILTER and INFO fields based on
+            // the SiteResult
+            if (auto r = build_output_record(merged->rec.get(), merged->header,
+                                             sr, *rep, result);
+                !r) {
+                return std::unexpected(
+                    with_context(r.error(), site_label(sr, *rep)));
+            }
+
+            if (auto r = set_missing_genotypes(merged->header.get(),
+                                               merged->rec.get());
+                !r) {
+                return std::unexpected(
+                    with_context(r.error(), site_label(sr, *rep)));
+            }
+
+            // Write out_rec to output
+            if (auto r = write_record(merged->file, merged->header.get(),
+                                      merged->rec.get());
                 !r) {
                 return std::unexpected(
                     with_context(r.error(), site_label(sr, *rep)));
@@ -143,12 +171,21 @@
     }
 
     // Close files
-    for (auto *out : {&sites->pass_out, &sites->fail_out}) {
-        if (*out) {
-            auto r = close_output(**out);
-            if (!r) {
-                return std::unexpected(r.error());
+    if (sites) {
+        for (auto *out : {&sites->pass, &sites->fail}) {
+            if (*out) {
+                auto r = close_output(**out);
+                if (!r) {
+                    return std::unexpected(r.error());
+                }
             }
+        }
+    }
+
+    if (merged) {
+        auto r = close_output(merged->file);
+        if (!r) {
+            return std::unexpected(r.error());
         }
     }
     return {};
