@@ -100,9 +100,9 @@
 
         // Build the output record. Set the FILTER and INFO fields based on the
         // SiteResult
-        auto r = build_output_record(out_rec.get(), hdr->get(), *out_ids, sr,
-                                     *rep, result);
-        if (!r) {
+        if (auto r = build_output_record(out_rec.get(), hdr->get(), *out_ids,
+                                         sr, *rep, result);
+            !r) {
             return std::unexpected(
                 with_context(r.error(), site_label(sr, *rep)));
         }
@@ -115,6 +115,12 @@
                     with_context(r.error(), site_label(sr, *rep)));
             }
         }
+    }
+    // Check for errors
+    if (sr->errnum) {
+        return std::unexpected(make_error(
+            ErrorCode::IO, "Error reading input VCF files: " +
+                               std::string(bcf_sr_strerror(sr->errnum))));
     }
 
     // Close files
