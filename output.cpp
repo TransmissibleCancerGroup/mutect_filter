@@ -364,7 +364,7 @@ Result<> close_output(OutputFile &file) {
 
 Result<> build_output_record(bcf1_t *out_rec, const OutputHeader &header,
                              bcf_srs_t *sr, int rep, const SiteResult &result) {
-    const auto hdr = header.header.get();
+    const auto hdr = header.header_ptr.get();
     auto &ids = header.filter_ids;
 
     bcf1_t *src = bcf_sr_get_line(sr, rep);

@@ -61,8 +61,21 @@ inline constexpr OutputInfo OUTPUT_INFO[] = {
 constexpr size_t N_OUTPUT_INFO = std::size(OUTPUT_INFO);
 
 struct OutputHeader {
-    HdrPtr header;
+    HdrPtr header_ptr;
     OutputFilterIds filter_ids;
+};
+
+struct SitesOutput {
+    OutputHeader header;
+    RecPtr rec;
+    std::optional<OutputFile> pass_out;
+    std::optional<OutputFile> fail_out;
+};
+
+struct MergedOutput {
+    OutputHeader header;
+    RecPtr rec;
+    std::optional<OutputFile> merged_out;
 };
 
 [[nodiscard]] Result<OutputFilterIds> cache_output_filter_ids(bcf_hdr_t *hdr);

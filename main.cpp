@@ -20,20 +20,14 @@
         return std::unexpected(inputs.error());
     }
 
-    // Make a combined header for the output.
+    // Make a combined header from the inputs to use as a base for the output
+    // header(s)
     auto src_hdr = merge_headers(*inputs);
     if (!src_hdr) {
         return std::unexpected(src_hdr.error());
     }
 
-    auto hdr = make_sites_only_header((*src_hdr).get(), config, command_line);
-    if (!hdr) {
-        return std::unexpected(hdr.error());
-    }
-
-    // Set up an output VCF to write to either a file or stdout, depending
-    // on the config
-
+    // Determine the right format code to use in the BCF writer
     // e.g., "wz" for compressed VCF
     auto write_mode_r = hts_write_mode(config.format);
     if (!write_mode_r) {
@@ -42,23 +36,53 @@
     }
     std::string write_mode = *write_mode_r;
 
-    auto pass_r = open_optional_output(config.pass_output_vcf, write_mode,
-                                       hdr->header.get());
-    if (!pass_r) {
-        return std::unexpected(pass_r.error());
-    }
-    std::optional<OutputFile> pass_out = std::move(*pass_r);
+    // Outputs
+    std::optional<SitesOutput> sites;
+    std::optional<MergedOutput> merged;
 
-    auto fail_r = open_optional_output(config.fail_output_vcf, write_mode,
-                                       hdr->header.get());
-    if (!fail_r) {
-        return std::unexpected(fail_r.error());
+    if (!config.pass_output_vcf.empty() || !config.fail_output_vcf.empty()) {
+        auto sites_hdr_r =
+            make_sites_only_header((*src_hdr).get(), config, command_line);
+        if (!sites_hdr_r) {
+            return std::unexpected(sites_hdr_r.error());
+        }
+        auto pass_r = open_optional_output(config.pass_output_vcf, write_mode,
+                                           sites_hdr_r->header_ptr.get());
+        if (!pass_r) {
+            return std::unexpected(pass_r.error());
+        }
+        std::optional<OutputFile> pass_out = std::move(*pass_r);
+
+        auto fail_r = open_optional_output(config.fail_output_vcf, write_mode,
+                                           sites_hdr_r->header_ptr.get());
+        if (!fail_r) {
+            return std::unexpected(fail_r.error());
+        }
+        std::optional<OutputFile> fail_out = std::move(*fail_r);
+        sites = SitesOutput{std::move(*sites_hdr_r),
+                            RecPtr(bcf_init(), bcf_destroy),
+                            std::move(pass_out), std::move(fail_out)};
     }
-    std::optional<OutputFile> fail_out = std::move(*fail_r);
+
+    if (!config.merged_output_vcf.empty()) {
+        auto merged_hdr_r = make_merged_samples_header(
+            (*src_hdr).get(), config, command_line, (*inputs).header_infos);
+        if (!merged_hdr_r) {
+            return std::unexpected(merged_hdr_r.error());
+        }
+
+        auto merged_out_r = open_output(config.merged_output_vcf, write_mode,
+                                        merged_hdr_r->header_ptr.get());
+        if (!merged_out_r) {
+            return std::unexpected(merged_out_r.error());
+        }
+        std::optional<OutputFile> merged_out = std::move(*merged_out_r);
+        merged = MergedOutput{std::move(*merged_hdr_r),
+                              RecPtr(bcf_init(), bcf_destroy),
+                              std::move(merged_out)};
+    }
 
     HtsBuffer ad_buffer; // Buffer to hold AD values
-
-    RecPtr out_rec(bcf_init(), bcf_destroy);
 
     // Local variables
     bcf_srs_t *sr = inputs->sr.get();
@@ -93,17 +117,18 @@
 
         // Build the output record. Set the FILTER and INFO fields based on the
         // SiteResult
-        if (auto r = build_output_record(out_rec.get(), *hdr, sr, *rep, result);
+        if (auto r = build_output_record(sites->rec.get(), sites->header, sr,
+                                         *rep, result);
             !r) {
             return std::unexpected(
                 with_context(r.error(), site_label(sr, *rep)));
         }
 
         // Write out_rec to output
-        auto &target = result.pass() ? pass_out : fail_out;
+        auto &target = result.pass() ? sites->pass_out : sites->fail_out;
         if (target) {
-            if (auto r =
-                    write_record(*target, hdr->header.get(), out_rec.get());
+            if (auto r = write_record(*target, sites->header.header_ptr.get(),
+                                      sites->rec.get());
                 !r) {
                 return std::unexpected(
                     with_context(r.error(), site_label(sr, *rep)));
@@ -118,7 +143,7 @@
     }
 
     // Close files
-    for (auto *out : {&pass_out, &fail_out}) {
+    for (auto *out : {&sites->pass_out, &sites->fail_out}) {
         if (*out) {
             auto r = close_output(**out);
             if (!r) {
