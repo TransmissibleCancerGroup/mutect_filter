@@ -89,3 +89,8 @@ open_optional_output(const std::string &path, const std::string &mode,
 [[nodiscard]] Result<> write_record(OutputFile &file, bcf_hdr_t *hdr,
                                     bcf1_t *rec);
 [[nodiscard]] Result<> close_output(OutputFile &file);
+
+[[nodiscard]] Result<> build_output_record(bcf1_t *out_rec, bcf_hdr_t *hdr,
+                                           const OutputFilterIds &ids,
+                                           bcf_srs_t *sr, int rep,
+                                           const SiteResult &result);

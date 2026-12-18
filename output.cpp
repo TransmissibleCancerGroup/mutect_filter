@@ -257,3 +257,51 @@ Result<> close_output(OutputFile &file) {
     }
     return {};
 }
+
+Result<> build_output_record(bcf1_t *out_rec, bcf_hdr_t *hdr,
+                             const OutputFilterIds &ids, bcf_srs_t *sr, int rep,
+                             const SiteResult &result) {
+    // Check these for failure? Should be ok if we got this far.
+    bcf1_t *src = bcf_sr_get_line(sr, rep);
+    bcf_hdr_t *rep_hdr = bcf_sr_get_header(sr, rep);
+    bcf_unpack(src, BCF_UN_STR); // ID + alleles
+
+    bcf_clear(out_rec);
+
+    // Remap the header in case the contigs are not in the same order or
+    // have different IDs
+    out_rec->rid = bcf_hdr_name2id(hdr, bcf_hdr_id2name(rep_hdr, src->rid));
+    if (out_rec->rid < 0) {
+        return make_error(ErrorCode::Record,
+                          "Contig " +
+                              std::string(bcf_hdr_id2name(rep_hdr, src->rid)) +
+                              " not found in output header.");
+    }
+    out_rec->pos = src->pos;
+    bcf_float_set_missing(out_rec->qual);
+
+    // Update the ID with a check for success. d.id is a char* for the
+    // ID field.
+    if (bcf_update_id(hdr, out_rec, src->d.id) < 0) {
+        return make_error(ErrorCode::Record, "Failed to update ID for record.");
+    }
+
+    // Update the alleles and check for success.
+    if (bcf_update_alleles(hdr, out_rec,
+                           const_cast<const char **>(src->d.allele),
+                           src->n_allele) < 0) {
+        return make_error(ErrorCode::Record,
+                          "Failed to update alleles for record.");
+    }
+
+    // Set the FILTER field for the output record
+    if (auto r = set_filters(hdr, out_rec, result, ids); !r) {
+        return std::unexpected(r.error());
+    }
+
+    // Set the INFO fields for the output record
+    if (auto r = set_output_info(hdr, out_rec, result.counts); !r) {
+        return std::unexpected(r.error());
+    }
+    return {};
+}

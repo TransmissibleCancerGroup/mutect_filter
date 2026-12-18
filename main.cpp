@@ -83,62 +83,26 @@
             continue;
         }
 
+        // Count the number of samples that have the relevant flags set from
+        // among the samples that have sufficient ALT read depth
         SiteCounts counts = count_site_flags(sr, layout, inputs->header_infos,
                                              config, ad_buffer);
 
+        // Decide whether this site passes or fails based on the counts and
+        // config
         SiteResult result = decide_pass_fail(counts, config);
 
-        // Build the representative record
+        // Choose the representative record and store its index
         auto rep = representative_reader(sr, counts, layout);
         if (!rep) {
             return std::unexpected(with_context(rep.error(), site_label(sr)));
         }
 
-        bcf1_t *src = bcf_sr_get_line(sr, *rep);
-        bcf_hdr_t *rep_hdr = bcf_sr_get_header(sr, *rep);
-        bcf_unpack(src, BCF_UN_STR); // ID + alleles
-
-        bcf_clear(out_rec.get());
-
-        // Remap the header in case the contigs are not in the same order or
-        // have different IDs
-        out_rec->rid =
-            bcf_hdr_name2id(hdr->get(), bcf_hdr_id2name(rep_hdr, src->rid));
-        if (out_rec->rid < 0) {
-            return make_error(
-                ErrorCode::Record,
-                "Contig " + std::string(bcf_hdr_id2name(rep_hdr, src->rid)) +
-                    " not found in output header.");
-        }
-        out_rec->pos = src->pos;
-        bcf_float_set_missing(out_rec->qual);
-
-        // Update the ID with a check for success. d.id is a char* for the
-        // ID field.
-        if (bcf_update_id(hdr->get(), out_rec.get(), src->d.id) < 0) {
-            return make_error(ErrorCode::Record,
-                              site_label(sr, *rep) +
-                                  ": Failed to update ID for record.");
-        }
-
-        // Update the alleles and check for success.
-        if (bcf_update_alleles(hdr->get(), out_rec.get(),
-                               const_cast<const char **>(src->d.allele),
-                               src->n_allele) < 0) {
-            return make_error(ErrorCode::Record,
-                              site_label(sr, *rep) +
-                                  ": Failed to update alleles for record.");
-        }
-
-        // Set the FILTER field for the output record
-        if (auto r = set_filters(hdr->get(), out_rec.get(), result, *out_ids);
-            !r) {
-            return std::unexpected(
-                with_context(r.error(), site_label(sr, *rep)));
-        }
-
-        // Set the INFO fields for the output record
-        if (auto r = set_output_info(hdr->get(), out_rec.get(), counts); !r) {
+        // Build the output record. Set the FILTER and INFO fields based on the
+        // SiteResult
+        auto r = build_output_record(out_rec.get(), hdr->get(), *out_ids, sr,
+                                     *rep, result);
+        if (!r) {
             return std::unexpected(
                 with_context(r.error(), site_label(sr, *rep)));
         }
