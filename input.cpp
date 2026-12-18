@@ -159,7 +159,7 @@ duplicate_samples_check(const bcf_srs_t *sr, const ReaderLayout &layout,
                         const std::vector<HeaderInfo> &header_infos) {
     std::unordered_map<std::string, int> seen;
     for (int i = 0; i < layout.n_samples; ++i) {
-        auto names = header_infos[i].sample_names;
+        auto &names = header_infos[i].sample_names;
         if (names.empty()) {
             return make_error(ErrorCode::Input,
                               "No sample names found in input VCF file " +
