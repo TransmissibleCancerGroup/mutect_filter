@@ -1,4 +1,5 @@
 #include "input.hpp"
+#include <unordered_map>
 
 int find_filter_id(const bcf_hdr_t *hdr, const char *filter_name) {
     int id = bcf_hdr_id2int(hdr, BCF_DT_ID, filter_name);
@@ -153,6 +154,30 @@ std::string site_label(bcf_srs_t *sr, std::optional<int> file_index) {
                : where;
 }
 
+static Result<>
+duplicate_samples_check(const bcf_srs_t *sr, const ReaderLayout &layout,
+                        const std::vector<HeaderInfo> &header_infos) {
+    std::unordered_map<std::string, int> seen;
+    for (int i = 0; i < layout.n_samples; ++i) {
+        auto names = header_infos[i].sample_names;
+        if (names.empty()) {
+            return make_error(ErrorCode::Input,
+                              "No sample names found in input VCF file " +
+                                  std::string(sr->readers[i].fname));
+        }
+        // By our convention the tumour is the last sample in the file
+        auto [it, inserted] = seen.emplace(names.back(), i);
+        if (!inserted) {
+            return make_error(ErrorCode::Input,
+                              "Duplicate sample name '" + names.back() +
+                                  "' found in input VCF files " +
+                                  std::string(sr->readers[it->second].fname) +
+                                  " and " + std::string(sr->readers[i].fname));
+        }
+    }
+    return {}; // No duplicates
+}
+
 /*
   open_inputs
   --
@@ -190,6 +215,10 @@ Result<Inputs> open_inputs(const Config &config) {
     }
 
     auto header_infos = process_headers(sr.get(), layout.n_samples);
+
+    if (auto r = duplicate_samples_check(sr.get(), layout, header_infos); !r) {
+        return std::unexpected(r.error());
+    }
 
     return Inputs{std::move(sr), std::move(layout), std::move(header_infos)};
 }
