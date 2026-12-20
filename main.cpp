@@ -151,7 +151,7 @@
 
             if (auto r =
                     set_merged_format(*merged, sr, layout, inputs->header_infos,
-                                      ad_buffer, af_buffer);
+                                      result.counts, ad_buffer, af_buffer);
                 !r) {
                 return std::unexpected(
                     with_context(r.error(), site_label(sr, *rep)));

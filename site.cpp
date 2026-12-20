@@ -5,9 +5,11 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                             const Config &config,
                             FormatBuffer<int32_t> &ad_buffer) {
     SiteCounts counts;
+    counts.considered_per_sample.assign(layout.n_samples, bcf_int32_missing);
 
     for (int i = 0; i < layout.n_samples; ++i) {
         if (!bcf_sr_has_line(sr, i)) {
+            counts.considered_per_sample[i] = 0;
             continue;
         }
 
@@ -29,16 +31,18 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
             continue; // Skip this sample if we can't get the AD value
         }
         if (*ad == bcf_int32_missing) {
-            warn(with_context(
-                Error{ErrorCode::Record, "Missing AD value for sample " +
-                                             header_infos[i].sample_names[0]},
-                site_label(sr, i)));
+            warn(with_context(Error{ErrorCode::Record,
+                                    "Missing AD value for sample " +
+                                        header_infos[i].sample_names.back()},
+                              site_label(sr, i)));
+            counts.considered_per_sample[i] = 0;
             continue; // Skip this sample if the AD value is missing
         }
 
         if (*ad >= config.minimum_depth) {
             // Can extract flags for this row
             counts.considered++;
+            counts.considered_per_sample[i] = 1;
 
             // Unpack this record's filter fields
             bcf_unpack(reci, BCF_UN_FLT);
@@ -55,13 +59,15 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                     counts.strand_bias_count++;
                 }
             }
+        } else {
+            counts.considered_per_sample[i] = 0;
         }
     }
     return counts;
 }
 
-SiteResult decide_pass_fail(const SiteCounts &counts, const Config &config) {
-    SiteResult result = {counts, 0};
+SiteResult decide_pass_fail(SiteCounts counts, const Config &config) {
+    SiteResult result = {std::move(counts), 0};
 
     if (counts.sample_index < 0) {
         result.fail_reasons = REASON_MISSING;

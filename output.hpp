@@ -123,5 +123,5 @@ make_merged_samples_header(const bcf_hdr_t *input_header, const Config &config,
 
 [[nodiscard]] Result<> set_merged_format(
     MergedOutput &merged, bcf_srs_t *sr, const ReaderLayout &layout,
-    const std::vector<HeaderInfo> &header_infos,
+    const std::vector<HeaderInfo> &header_infos, const SiteCounts &counts,
     FormatBuffer<int32_t> &int_buffer, FormatBuffer<float> &float_buffer);

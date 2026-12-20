@@ -490,6 +490,7 @@ static Result<int> copy_tumour_field(FormatBuffer<T> &buffer, bcf1_t *src,
 Result<> set_merged_format(MergedOutput &merged, bcf_srs_t *sr,
                            const ReaderLayout &layout,
                            const std::vector<HeaderInfo> &header_infos,
+                           const SiteCounts &counts,
                            FormatBuffer<int32_t> &int_buffer,
                            FormatBuffer<float> &float_buffer) {
     bcf1_t *rec = merged.rec.get();
@@ -504,7 +505,6 @@ Result<> set_merged_format(MergedOutput &merged, bcf_srs_t *sr,
     }
     const int max_ploidy = *max_ploidy_r;
 
-    // std::vector<int32_t> cons(n_samples, bcf_int32_missing);
     // std::vector<std::string> ft(n_samples, ".");
     std::vector<int32_t> gt(
         n_samples * max_ploidy,
@@ -585,6 +585,19 @@ Result<> set_merged_format(MergedOutput &merged, bcf_srs_t *sr,
                                 static_cast<int>(dp.size())) < 0) {
         return make_error(ErrorCode::Record,
                           "Failed to update FORMAT/DP in output record");
+    }
+
+    if (static_cast<int>(counts.considered_per_sample.size()) != n_samples) {
+        return make_error(ErrorCode::Internal,
+                          "Mismatch between number of samples and size of "
+                          "considered_per_sample vector");
+    }
+
+    if (bcf_update_format_int32(hdr, rec, "CONS",
+                                counts.considered_per_sample.data(),
+                                n_samples) < 0) {
+        return make_error(ErrorCode::Record,
+                          "Failed to update FORMAT/CONS in output record");
     }
     return {};
 }

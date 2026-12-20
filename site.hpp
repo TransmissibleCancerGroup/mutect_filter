@@ -20,6 +20,7 @@ struct SiteCounts {
     int orientation_count = 0;
     int strand_bias_count = 0;
     hts_pos_t position = -1;
+    std::vector<int32_t> considered_per_sample;
 };
 
 struct SiteResult {
@@ -31,7 +32,7 @@ struct SiteResult {
         : counts(counts_), fail_reasons(fail_reasons_) {}
 };
 
-SiteResult decide_pass_fail(const SiteCounts &counts, const Config &config);
+SiteResult decide_pass_fail(SiteCounts counts, const Config &config);
 
 SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                             const std::vector<HeaderInfo> &header_infos,
