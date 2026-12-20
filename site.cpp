@@ -9,9 +9,9 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
 
     for (int i = 0; i < layout.n_samples; ++i) {
         if (!bcf_sr_has_line(sr, i)) {
-            counts.considered_per_sample[i] = 0;
             continue;
         }
+        counts.considered_per_sample[i] = 0;
 
         // Allocation of reci is owned by bcf_srs_t, so no need to free it
         // manually
@@ -35,7 +35,6 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                                     "Missing AD value for sample " +
                                         header_infos[i].sample_names.back()},
                               site_label(sr, i)));
-            counts.considered_per_sample[i] = 0;
             continue; // Skip this sample if the AD value is missing
         }
 
@@ -59,8 +58,6 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                     counts.strand_bias_count++;
                 }
             }
-        } else {
-            counts.considered_per_sample[i] = 0;
         }
     }
     return counts;
