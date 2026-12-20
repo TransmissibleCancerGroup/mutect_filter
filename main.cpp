@@ -84,6 +84,7 @@
     }
 
     FormatBuffer<int32_t> ad_buffer; // Buffer to hold AD values
+    FormatBuffer<float> af_buffer;   // Buffer to hold AF values
 
     // Local variables
     bcf_srs_t *sr = inputs->sr.get();
@@ -148,8 +149,9 @@
                     with_context(r.error(), site_label(sr, *rep)));
             }
 
-            if (auto r = set_missing_genotypes(merged->header.get(),
-                                               merged->rec.get());
+            if (auto r =
+                    set_merged_format(*merged, sr, layout, inputs->header_infos,
+                                      ad_buffer, af_buffer);
                 !r) {
                 return std::unexpected(
                     with_context(r.error(), site_label(sr, *rep)));

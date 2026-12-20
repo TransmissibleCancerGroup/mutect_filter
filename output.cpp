@@ -1,7 +1,9 @@
 #include "output.hpp"
 #include <chrono>
 #include <ctime>
+#include <htslib/vcf.h>
 #include <iomanip>
+#include <span>
 #include <sstream>
 
 Result<OutputFilterIds> cache_output_filter_ids(bcf_hdr_t *hdr) {
@@ -423,6 +425,166 @@ Result<> set_missing_genotypes(bcf_hdr_t *hdr, bcf1_t *rec) {
     if (bcf_update_genotypes(hdr, rec, gt.data(), static_cast<int>(gt.size())) <
         0) {
         return make_error(ErrorCode::Record, "Failed to set missing genotypes");
+    }
+    return {};
+}
+
+static Result<int> gt_size_scan(int n_samples, bcf_srs_t *sr,
+                                const std::vector<HeaderInfo> &header_infos,
+                                FormatBuffer<int32_t> &int_buffer) {
+    // Scan loop: work out what the max size is of the GT field, among samples
+    int max_ploidy = 2;
+    for (int i = 0; i < n_samples; ++i) {
+        if (!bcf_sr_has_line(sr, i)) {
+            continue;
+        }
+        bcf1_t *src = bcf_sr_get_line(sr, i);
+        bcf_hdr_t *src_hdr = bcf_sr_get_header(sr, i);
+
+        int ret = int_buffer.fetch(src_hdr, src, "GT");
+        if (ret < 0) {
+            return make_error(
+                ErrorCode::Record,
+                "Fetch fail: Failed to get FORMAT/GT for sample " +
+                    header_infos[i].sample_names.back() +
+                    " (htslib error code: " + std::to_string(ret) + ")");
+        }
+        int values_per_sample = ret / header_infos[i].number_of_samples;
+        if (values_per_sample > max_ploidy) {
+            max_ploidy = values_per_sample;
+        }
+    }
+    return max_ploidy;
+}
+
+static bool is_vector_end(int32_t val) { return val == bcf_int32_vector_end; }
+static bool is_vector_end(float val) { return bcf_float_is_vector_end(val); }
+
+template <FormatValue T>
+static Result<int> copy_tumour_field(FormatBuffer<T> &buffer, bcf1_t *src,
+                                     bcf_hdr_t *src_hdr, const char *tag,
+                                     int nsmpl, std::span<T> dest) {
+    const int ret = buffer.fetch(src_hdr, src, tag);
+    if (ret < 0) {
+        return make_error(ErrorCode::Record,
+                          std::string("Failed to fetch FORMAT/") + tag +
+                              " (htslib error code: " + std::to_string(ret) +
+                              ")");
+    }
+    const int values_per_sample = ret / nsmpl;
+    const int start = (nsmpl - 1) * values_per_sample;
+
+    int copied = 0;
+    for (int j = 0; j < values_per_sample && j < static_cast<int>(dest.size());
+         ++j) {
+        const T val = buffer[start + j];
+        if (is_vector_end(val)) {
+            break;
+        }
+        dest[j] = val;
+        ++copied;
+    }
+    return copied;
+}
+
+Result<> set_merged_format(MergedOutput &merged, bcf_srs_t *sr,
+                           const ReaderLayout &layout,
+                           const std::vector<HeaderInfo> &header_infos,
+                           FormatBuffer<int32_t> &int_buffer,
+                           FormatBuffer<float> &float_buffer) {
+    bcf1_t *rec = merged.rec.get();
+    bcf_hdr_t *hdr = merged.header.get();
+
+    const int n_samples = layout.n_samples;
+
+    // Scan loop: work out what the max size is of the GT field, among samples
+    auto max_ploidy_r = gt_size_scan(n_samples, sr, header_infos, int_buffer);
+    if (!max_ploidy_r) {
+        return std::unexpected(max_ploidy_r.error());
+    }
+    const int max_ploidy = *max_ploidy_r;
+
+    // std::vector<int32_t> cons(n_samples, bcf_int32_missing);
+    // std::vector<std::string> ft(n_samples, ".");
+    std::vector<int32_t> gt(
+        n_samples * max_ploidy,
+        bcf_int32_vector_end); // "max ploidy" alleles per sample
+    std::vector<int32_t> ad(n_samples * 2,
+                            bcf_int32_missing); // Two alleles per sample
+    std::vector<float> af(n_samples);
+    for (auto &x : af) {
+        bcf_float_set_missing(x);
+    }
+    std::vector<int32_t> dp(n_samples, bcf_int32_missing);
+
+    for (int i = 0; i < n_samples; ++i) {
+        const int dest = i * max_ploidy;
+
+        if (!bcf_sr_has_line(sr, i)) {
+            gt[dest] = bcf_gt_missing;
+            gt[dest + 1] = bcf_gt_missing;
+            continue;
+        }
+
+        bcf1_t *src = bcf_sr_get_line(sr, i);
+        bcf_hdr_t *src_hdr = bcf_sr_get_header(sr, i);
+
+        if (!src) {
+            return make_error(ErrorCode::Internal, "Representative reader " +
+                                                       std::to_string(i) +
+                                                       " has no record");
+        }
+        const int nsmpl = header_infos[i].number_of_samples;
+        const std::string name = header_infos[i].sample_names.back();
+        auto gt_n = copy_tumour_field(int_buffer, src, src_hdr, "GT", nsmpl,
+                                      std::span(gt).subspan(dest, max_ploidy));
+        if (!gt_n) {
+            return std::unexpected(gt_n.error());
+        }
+        if (*gt_n == 0) {
+            gt[dest] = bcf_gt_missing;
+            gt[dest + 1] = bcf_gt_missing;
+        }
+
+        if (auto r = copy_tumour_field(int_buffer, src, src_hdr, "AD", nsmpl,
+                                       std::span(ad).subspan(i * 2, 2));
+            !r) {
+            return std::unexpected(with_context(r.error(), name));
+        }
+
+        if (auto r = copy_tumour_field(float_buffer, src, src_hdr, "AF", nsmpl,
+                                       std::span(af).subspan(i, 1));
+            !r) {
+            return std::unexpected(with_context(r.error(), name));
+        }
+
+        if (auto r = copy_tumour_field(int_buffer, src, src_hdr, "DP", nsmpl,
+                                       std::span(dp).subspan(i, 1));
+            !r) {
+            return std::unexpected(with_context(r.error(), name));
+        }
+    }
+
+    // Update the FORMAT fields in the output record
+    if (bcf_update_genotypes(hdr, rec, gt.data(), static_cast<int>(gt.size())) <
+        0) {
+        return make_error(ErrorCode::Record,
+                          "Failed to update FORMAT/GT in output record");
+    }
+    if (bcf_update_format_int32(hdr, rec, "AD", ad.data(),
+                                static_cast<int>(ad.size())) < 0) {
+        return make_error(ErrorCode::Record,
+                          "Failed to update FORMAT/AD in output record");
+    }
+    if (bcf_update_format_float(hdr, rec, "AF", af.data(),
+                                static_cast<int>(af.size())) < 0) {
+        return make_error(ErrorCode::Record,
+                          "Failed to update FORMAT/AF in output record");
+    }
+    if (bcf_update_format_int32(hdr, rec, "DP", dp.data(),
+                                static_cast<int>(dp.size())) < 0) {
+        return make_error(ErrorCode::Record,
+                          "Failed to update FORMAT/DP in output record");
     }
     return {};
 }

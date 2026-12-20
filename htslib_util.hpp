@@ -1,18 +1,21 @@
 #pragma once
 
-#include <cstdint>
+#include <concepts>
 #include <cstdlib>
 #include <htslib/hts.h>
 #include <htslib/synced_bcf_reader.h>
 #include <htslib/vcf.h>
-#include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <type_traits>
 
 using HdrPtr = std::unique_ptr<bcf_hdr_t, decltype(&bcf_hdr_destroy)>;
 using SrsPtr = std::unique_ptr<bcf_srs_t, decltype(&bcf_sr_destroy)>;
 using HtsFilePtr = std::unique_ptr<htsFile, decltype(&hts_close)>;
 using RecPtr = std::unique_ptr<bcf1_t, decltype(&bcf_destroy)>;
+
+template <typename T>
+concept FormatValue = std::same_as<T, int32_t> || std::same_as<T, float>;
 
 /*
   FormatBuffer
@@ -24,7 +27,7 @@ using RecPtr = std::unique_ptr<bcf1_t, decltype(&bcf_destroy)>;
   Because HTSlib allocates the internal data buffer, for memory safety all copy
   operations are deleted.
  */
-template <typename T> class FormatBuffer {
+template <FormatValue T> class FormatBuffer {
   private:
     T *data = nullptr;
     int capacity = 0;
@@ -66,10 +69,11 @@ template <typename T> class FormatBuffer {
         int ret = bcf_get_format_values(header, rec, tag, (void **)&data,
                                         &capacity, type);
         if (ret < 0) {
+            size = 0; // reset on error
             return ret;
         }
-        size = ret;  // Store the number of AD values fetched
-        return size; // Return the number of AD values fetched
+        size = ret;  // Store the number of "tag" values fetched
+        return size; // Return the number of "tag" values fetched
     }
 
     int get_size() const { return size; }

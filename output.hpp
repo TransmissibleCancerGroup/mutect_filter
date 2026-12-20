@@ -120,3 +120,8 @@ make_merged_samples_header(const bcf_hdr_t *input_header, const Config &config,
                            const std::vector<HeaderInfo> &header_infos);
 
 [[nodiscard]] Result<> set_missing_genotypes(bcf_hdr_t *hdr, bcf1_t *rec);
+
+[[nodiscard]] Result<> set_merged_format(
+    MergedOutput &merged, bcf_srs_t *sr, const ReaderLayout &layout,
+    const std::vector<HeaderInfo> &header_infos,
+    FormatBuffer<int32_t> &int_buffer, FormatBuffer<float> &float_buffer);
