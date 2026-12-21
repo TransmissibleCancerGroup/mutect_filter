@@ -294,7 +294,7 @@ make_merged_samples_header(const bcf_hdr_t *input_header, const Config &config,
 
     header_lines.push_back(
         "##FORMAT=<ID=FT,Number=1,Type=String,Description=\"Mutect2 FILTER "
-        "value for this samples at this site (PASS, or a ;-separated list)\">");
+        "value for this sample at this site (PASS, or a ;-separated list)\">");
 
     header_lines.push_back(
         "##FORMAT=<ID=CONS,Number=1,Type=Integer,Description=\"1 if this "
@@ -418,17 +418,6 @@ Result<> build_output_record(bcf1_t *out_rec, const OutputHeader &header,
     return {};
 }
 
-Result<> set_missing_genotypes(bcf_hdr_t *hdr, bcf1_t *rec) {
-    const int n_samples = bcf_hdr_nsamples(hdr);
-    std::vector<int32_t> gt(n_samples * 2,
-                            bcf_gt_missing); // Two alleles per sample
-    if (bcf_update_genotypes(hdr, rec, gt.data(), static_cast<int>(gt.size())) <
-        0) {
-        return make_error(ErrorCode::Record, "Failed to set missing genotypes");
-    }
-    return {};
-}
-
 static Result<int> gt_size_scan(int n_samples, bcf_srs_t *sr,
                                 const std::vector<HeaderInfo> &header_infos,
                                 FormatBuffer<int32_t> &int_buffer) {
@@ -505,7 +494,7 @@ Result<> set_merged_format(MergedOutput &merged, bcf_srs_t *sr,
     }
     const int max_ploidy = *max_ploidy_r;
 
-    // std::vector<std::string> ft(n_samples, ".");
+    std::vector<std::string> ft(n_samples, ".");
     std::vector<int32_t> gt(
         n_samples * max_ploidy,
         bcf_int32_vector_end); // "max ploidy" alleles per sample
@@ -530,16 +519,29 @@ Result<> set_merged_format(MergedOutput &merged, bcf_srs_t *sr,
         bcf_hdr_t *src_hdr = bcf_sr_get_header(sr, i);
 
         if (!src) {
-            return make_error(ErrorCode::Internal, "Representative reader " +
-                                                       std::to_string(i) +
-                                                       " has no record");
+            std::string sample_name = header_infos[i].sample_names.back();
+            return make_error(ErrorCode::Internal,
+                              "Sample " + sample_name + " has no record");
         }
+        // unpack the src record to access the FILTER fields
+        bcf_unpack(src, BCF_UN_FLT);
+        if (src->d.n_flt > 0) {
+            std::string s;
+            for (int k = 0; k < src->d.n_flt; ++k) {
+                if (k > 0) {
+                    s += ";";
+                }
+                s += bcf_hdr_int2id(src_hdr, BCF_DT_ID, src->d.flt[k]);
+            }
+            ft[i] = std::move(s);
+        }
+
         const int nsmpl = header_infos[i].number_of_samples;
         const std::string name = header_infos[i].sample_names.back();
         auto gt_n = copy_tumour_field(int_buffer, src, src_hdr, "GT", nsmpl,
                                       std::span(gt).subspan(dest, max_ploidy));
         if (!gt_n) {
-            return std::unexpected(gt_n.error());
+            return std::unexpected(with_context(gt_n.error(), name));
         }
         if (*gt_n == 0) {
             gt[dest] = bcf_gt_missing;
@@ -599,5 +601,17 @@ Result<> set_merged_format(MergedOutput &merged, bcf_srs_t *sr,
         return make_error(ErrorCode::Record,
                           "Failed to update FORMAT/CONS in output record");
     }
+    std::vector<const char *> ft_ptrs;
+    ft_ptrs.reserve(n_samples);
+    for (const auto &s : ft) {
+        ft_ptrs.push_back(s.c_str());
+    }
+
+    if (bcf_update_format_string(hdr, rec, "FT", ft_ptrs.data(), n_samples) <
+        0) {
+        return make_error(ErrorCode::Record,
+                          "Failed to update FORMAT/FT in output record");
+    }
+
     return {};
 }
