@@ -53,6 +53,18 @@ Config parse_args(int argc, char **argv) {
                  "disabled)")
         ->group("Filtering");
 
+    app.add_flag("--filter-on-base-qual,!--no-filter-on-base-qual",
+                 config.filter_on_base_qual,
+                 "Enable or disable filtering on base qual flag (default: "
+                 "disabled)")
+        ->group("Filtering");
+
+    app.add_flag("--filter-on-slippage,!--no-filter-on-slippage",
+                 config.filter_on_slippage,
+                 "Enable or disable filtering on slippage flag (default: "
+                 "disabled)")
+        ->group("Filtering");
+
     app.add_option(
            "-o,--output-pass", config.pass_output_vcf,
            "Output VCF file for passing variants, or '-' for stdout (optional)")

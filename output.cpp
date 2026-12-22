@@ -239,6 +239,10 @@ build_header_lines(const Config &config, const std::string &command_line) {
                   std::string(config.filter_on_orientation ? "true" : "false");
     param_line += ";filter_on_strand_bias=" +
                   std::string(config.filter_on_strand_bias ? "true" : "false");
+    param_line += ";filter_on_base_qual=" +
+                  std::string(config.filter_on_base_qual ? "true" : "false");
+    param_line += ";filter_on_slippage=" +
+                  std::string(config.filter_on_slippage ? "true" : "false");
 
     header_lines.push_back(param_line);
 

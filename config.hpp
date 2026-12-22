@@ -9,8 +9,10 @@ struct Config {
     std::vector<std::string> sample_vcfs;
     int minimum_depth = 3;
     bool filter_on_map_qual = true;
-    bool filter_on_orientation = false;
     bool filter_on_strand_bias = true;
+    bool filter_on_orientation = false;
+    bool filter_on_base_qual = false;
+    bool filter_on_slippage = false;
     std::string pass_output_vcf;
     std::string fail_output_vcf;
     std::string merged_output_vcf;

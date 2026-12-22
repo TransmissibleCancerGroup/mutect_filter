@@ -30,7 +30,11 @@ inline constexpr OutputFilter OUTPUT_FILTERS[] = {
     {REASON_STRAND_BIAS, "strand_bias",
      "Too many samples failed the strand bias filter"},
     {REASON_ORIENTATION, "orientation",
-     "Too many samples failed the orientation filter"}};
+     "Too many samples failed the orientation filter"},
+    {REASON_BASE_QUAL, "base_qual",
+     "Too many samples failed the base quality filter"},
+    {REASON_SLIPPAGE, "slippage",
+     "Too many samples failed the slippage filter"}};
 constexpr size_t N_OUTPUT_FILTERS = std::size(OUTPUT_FILTERS);
 
 struct OutputFilterIds {
@@ -57,7 +61,13 @@ inline constexpr OutputInfo OUTPUT_INFO[] = {
      &SiteCounts::orientation_count},
     {"strand_bias_count",
      "Number of considered samples carrying Mutect2's strand_bias filter",
-     &SiteCounts::strand_bias_count}};
+     &SiteCounts::strand_bias_count},
+    {"base_qual_count",
+     "Number of considered samples carrying Mutect2's base_qual filter",
+     &SiteCounts::base_qual_count},
+    {"slippage_count",
+     "Number of considered samples carrying Mutect2's slippage filter",
+     &SiteCounts::slippage_count}};
 constexpr size_t N_OUTPUT_INFO = std::size(OUTPUT_INFO);
 
 struct OutputHeader {

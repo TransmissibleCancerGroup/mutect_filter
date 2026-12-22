@@ -19,6 +19,8 @@ struct FilterPositions {
     int map_qual_idx;
     int orientation_idx;
     int strand_bias_idx;
+    int base_qual_idx;
+    int slippage_idx;
 };
 
 struct HeaderInfo {

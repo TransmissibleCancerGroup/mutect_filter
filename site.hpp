@@ -11,6 +11,8 @@ enum FailReason : unsigned {
     REASON_MAP_QUAL = 1u << 2,
     REASON_STRAND_BIAS = 1u << 3,
     REASON_ORIENTATION = 1u << 4,
+    REASON_BASE_QUAL = 1u << 5,
+    REASON_SLIPPAGE = 1u << 6
 };
 
 struct SiteCounts {
@@ -19,6 +21,8 @@ struct SiteCounts {
     int map_qual_count = 0;
     int orientation_count = 0;
     int strand_bias_count = 0;
+    int base_qual_count = 0;
+    int slippage_count = 0;
     hts_pos_t position = -1;
     std::vector<int32_t> considered_per_sample;
 };

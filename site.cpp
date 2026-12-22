@@ -56,6 +56,10 @@ SiteCounts count_site_flags(bcf_srs_t *sr, const ReaderLayout &layout,
                     counts.orientation_count++;
                 } else if (filter_id == fp.strand_bias_idx) {
                     counts.strand_bias_count++;
+                } else if (filter_id == fp.base_qual_idx) {
+                    counts.base_qual_count++;
+                } else if (filter_id == fp.slippage_idx) {
+                    counts.slippage_count++;
                 }
             }
         }
@@ -85,6 +89,14 @@ SiteResult decide_pass_fail(SiteCounts counts, const Config &config) {
     if (config.filter_on_strand_bias &&
         2 * counts.strand_bias_count >= counts.considered) {
         result.fail_reasons |= REASON_STRAND_BIAS;
+    }
+    if (config.filter_on_base_qual &&
+        2 * counts.base_qual_count >= counts.considered) {
+        result.fail_reasons |= REASON_BASE_QUAL;
+    }
+    if (config.filter_on_slippage &&
+        2 * counts.slippage_count >= counts.considered) {
+        result.fail_reasons |= REASON_SLIPPAGE;
     }
     return result;
 }

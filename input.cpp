@@ -11,8 +11,11 @@ FilterPositions cache_filter_positions(bcf_hdr_t *hdr) {
     int map_qual_idx = find_filter_id(hdr, "map_qual");
     int orientation_idx = find_filter_id(hdr, "orientation");
     int strand_bias_idx = find_filter_id(hdr, "strand_bias");
+    int base_qual_idx = find_filter_id(hdr, "base_qual");
+    int slippage_idx = find_filter_id(hdr, "slippage");
 
-    return {map_qual_idx, orientation_idx, strand_bias_idx};
+    return {map_qual_idx, orientation_idx, strand_bias_idx, base_qual_idx,
+            slippage_idx};
 }
 
 std::vector<HeaderInfo> process_headers(bcf_srs_t *sr, const int nfiles) {
@@ -29,6 +32,7 @@ std::vector<HeaderInfo> process_headers(bcf_srs_t *sr, const int nfiles) {
         }
 
         auto positions = cache_filter_positions(hdr);
+
         if (positions.map_qual_idx < 0) {
             std::cerr << "WARN: 'map_qual' filter not found in header of file "
                       << sr->readers[i].fname << std::endl;
@@ -42,6 +46,14 @@ std::vector<HeaderInfo> process_headers(bcf_srs_t *sr, const int nfiles) {
             std::cerr
                 << "WARN: 'strand_bias' filter not found in header of file "
                 << sr->readers[i].fname << std::endl;
+        }
+        if (positions.base_qual_idx < 0) {
+            std::cerr << "WARN: 'base_qual' filter not found in header of file "
+                      << sr->readers[i].fname << std::endl;
+        }
+        if (positions.slippage_idx < 0) {
+            std::cerr << "WARN: 'slippage' filter not found in header of file "
+                      << sr->readers[i].fname << std::endl;
         }
         header_infos[i].filter_positions = positions;
     }
