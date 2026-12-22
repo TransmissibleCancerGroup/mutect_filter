@@ -32,6 +32,27 @@ Config parse_args(int argc, char **argv) {
                    "'active' in the filters (default: 3)")
         ->check(CLI::PositiveNumber);
 
+    app.set_version_flag("-v,--version", MUTECT_FILTER_VERSION,
+                         "Print version information and exit");
+
+    app.add_flag(
+           "--filter-on-map-qual,!--no-filter-on-map-qual",
+           config.filter_on_map_qual,
+           "Enable or disable filtering on map qual flag (default: enabled)")
+        ->group("Filtering");
+
+    app.add_flag(
+           "--filter-on-strand-bias,!--no-filter-on-strand-bias",
+           config.filter_on_strand_bias,
+           "Enable or disable filtering on strand bias flag (default: enabled)")
+        ->group("Filtering");
+
+    app.add_flag("--filter-on-orientation,!--no-filter-on-orientation",
+                 config.filter_on_orientation,
+                 "Enable or disable filtering on orientation flag (default: "
+                 "disabled)")
+        ->group("Filtering");
+
     app.add_option(
            "-o,--output-pass", config.pass_output_vcf,
            "Output VCF file for passing variants, or '-' for stdout (optional)")
@@ -54,21 +75,6 @@ Config parse_args(int argc, char **argv) {
                    "htslib output format (u|b|v|z, default: v)")
         ->check(CLI::IsMember({"u", "b", "v", "z"}))
         ->group("Output");
-
-    app.add_flag(
-        "--filter-on-map-qual,!--no-filter-on-map-qual",
-        config.filter_on_map_qual,
-        "Enable or disable filtering on map qual flag (default: enabled)");
-    app.add_flag(
-        "--filter-on-orientation,!--no-filter-on-orientation",
-        config.filter_on_orientation,
-        "Enable or disable filtering on orientation flag (default: disabled)");
-    app.add_flag(
-        "--filter-on-strand-bias,!--no-filter-on-strand-bias",
-        config.filter_on_strand_bias,
-        "Enable or disable filtering on strand bias flag (default: enabled)");
-    app.set_version_flag("-v,--version", MUTECT_FILTER_VERSION,
-                         "Print version information and exit");
 
     app.callback([&]() {
         namespace fs = std::filesystem;
