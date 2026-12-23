@@ -65,6 +65,17 @@ Config parse_args(int argc, char **argv) {
                  "disabled)")
         ->group("Filtering");
 
+    app.add_flag(
+           "--skip-missing,!--no-skip-missing", config.skip_missing,
+           "Skip sites that are missing in all samples (default: disabled)")
+        ->group("Filtering");
+
+    app.add_flag(
+           "--skip-low-alt,!--no-skip-low-alt", config.skip_low_alt,
+           "Skip sites that have no samples with ALT read depth above the "
+           "minimum threshold (default: disabled)")
+        ->group("Filtering");
+
     app.add_option(
            "-o,--output-pass", config.pass_output_vcf,
            "Output VCF file for passing variants, or '-' for stdout (optional)")

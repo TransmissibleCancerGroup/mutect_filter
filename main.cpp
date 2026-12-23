@@ -111,6 +111,14 @@
         // config
         SiteResult result = decide_pass_fail(counts, config);
 
+        if (config.skip_missing && result.fail_reasons & REASON_MISSING) {
+            continue;
+        }
+
+        if (config.skip_low_alt && result.fail_reasons & REASON_LOW_ALT) {
+            continue;
+        }
+
         // Choose the representative record and store its index
         auto rep = representative_reader(sr, counts, layout);
         if (!rep) {

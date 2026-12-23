@@ -243,6 +243,10 @@ build_header_lines(const Config &config, const std::string &command_line) {
                   std::string(config.filter_on_base_qual ? "true" : "false");
     param_line += ";filter_on_slippage=" +
                   std::string(config.filter_on_slippage ? "true" : "false");
+    param_line +=
+        ";skip_missing=" + std::string(config.skip_missing ? "true" : "false");
+    param_line +=
+        ";skip_low_alt=" + std::string(config.skip_low_alt ? "true" : "false");
 
     header_lines.push_back(param_line);
 

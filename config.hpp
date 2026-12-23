@@ -17,6 +17,8 @@ struct Config {
     std::string fail_output_vcf;
     std::string merged_output_vcf;
     std::string format = "v"; // Default output to uncompressed VCF
+    bool skip_missing = false;
+    bool skip_low_alt = false;
 };
 
 Config parse_args(int argc, char **argv);
